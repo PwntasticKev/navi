@@ -61,18 +61,11 @@ enum RecordingMath {
         )
     }
 
-    static func barFrame(region: CGRect, barSize: CGSize, visible: CGRect, gap: CGFloat = 12) -> CGRect {
-        var x = region.midX - barSize.width / 2
-        var y = region.minY - gap - barSize.height
-        if y < visible.minY {
-            y = region.maxY + gap
-            if y + barSize.height > visible.maxY {
-                y = region.minY + gap
-            }
-        }
-        x = min(max(x, visible.minX + 8), visible.maxX - barSize.width - 8)
-        y = min(max(y, visible.minY + 8), visible.maxY - barSize.height - 8)
-        return CGRect(origin: CGPoint(x: x, y: y), size: barSize)
+    static let barBottomInset: CGFloat = 90
+
+    static func barFrame(barSize: CGSize, screen: CGRect) -> CGRect {
+        let x = max(min(screen.midX - barSize.width / 2, screen.maxX - barSize.width - 8), screen.minX + 8)
+        return CGRect(x: x, y: screen.minY + barBottomInset, width: barSize.width, height: barSize.height)
     }
 
     static func resizedArea(
@@ -83,6 +76,23 @@ enum RecordingMath {
         let x = min(max(area.minX, 0), displaySize.width - w)
         let y = min(max(area.minY, 0), displaySize.height - h)
         return CGRect(x: x, y: y, width: w, height: h)
+    }
+
+    static let minimumAreaSide: CGFloat = 8
+
+    static func localArea(forView rect: CGRect, displaySize: CGSize) -> CGRect {
+        let bounds = CGRect(origin: .zero, size: displaySize)
+        let flipped = flip(rect, primaryHeight: displaySize.height).intersection(bounds)
+        guard !flipped.isNull else { return bounds }
+        let width = min(max(flipped.width, minimumAreaSide), displaySize.width)
+        let height = min(max(flipped.height, minimumAreaSide), displaySize.height)
+        let x = min(max(flipped.minX, 0), displaySize.width - width)
+        let y = min(max(flipped.minY, 0), displaySize.height - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    static func pixelSizeLabel(points: CGSize, scale: CGFloat) -> String {
+        "\(Int((points.width * scale).rounded())) × \(Int((points.height * scale).rounded()))"
     }
 
     static func elapsedLabel(_ seconds: TimeInterval) -> String {

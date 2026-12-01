@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-enum HoverTip {
+public enum HoverTip {
     private static let delay: Duration = .milliseconds(600)
     private static let gap: CGFloat = 14
     private static let level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
@@ -10,7 +10,7 @@ enum HoverTip {
     private static var panel: NSPanel?
     private static var pending: Task<Void, Never>?
 
-    static func schedule(_ text: String) {
+    public static func schedule(_ text: String) {
         pending?.cancel()
         pending = Task { @MainActor in
             try? await Task.sleep(for: delay)
@@ -19,7 +19,7 @@ enum HoverTip {
         }
     }
 
-    static func hide() {
+    public static func hide() {
         pending?.cancel()
         pending = nil
         panel?.orderOut(nil)
@@ -33,7 +33,7 @@ enum HoverTip {
         hosting.frame = CGRect(origin: .zero, size: size)
         panel.contentView = hosting
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) }?.frame ?? .zero
-        let frame = CaptureGeometry.tipFrame(size: size, mouse: mouse, gap: gap, in: screen)
+        let frame = SelectionGeometry.tipFrame(size: size, mouse: mouse, gap: gap, in: screen)
         panel.setFrame(frame, display: true)
         panel.orderFrontRegardless()
     }
@@ -66,7 +66,7 @@ private struct HoverTipLabel: View {
     }
 }
 
-extension View {
+public extension View {
     func hoverTip(_ text: String) -> some View {
         onHover { inside in inside ? HoverTip.schedule(text) : HoverTip.hide() }
             .onDisappear { HoverTip.hide() }

@@ -427,13 +427,17 @@ final class OverlayView: NSView {
         dragBegan = false
         isHolding = false
         moveStart = nil
+        resizeStart = nil
+        updateFrameReveal()
         updateHighlight()
         refreshDisplay()
     }
 
     private var isHolding = false
     private var moveStart: (point: CGPoint, rect: CGRect)?
-    private static let cornerGrab: CGFloat = 10
+    private var resizeStart: (handle: FrameHandle, rect: CGRect)?
+    private var frameReveal = FrameReveal()
+    private var revealLink: CADisplayLink?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -454,6 +458,7 @@ final class OverlayView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         mouse = nil
+        updateFrameReveal()
         resetMagnifierMotion()
         updateHighlight()
         refreshDisplay()
@@ -472,6 +477,7 @@ final class OverlayView: NSView {
         let point = location(of: event)
         mouse = point
         cursor(at: point).set()
+        updateFrameReveal()
         updateHighlight()
         refreshDisplay()
     }
@@ -506,9 +512,32 @@ final class OverlayView: NSView {
 
     private func cursor(at point: CGPoint) -> NSCursor {
         guard mode == .area else { return OverlayView.cameraCursor }
-        guard isHolding, let selection else { return .crosshair }
-        if CaptureGeometry.oppositeCorner(of: selection, near: point, tolerance: Self.cornerGrab) != nil { return .crosshair }
-        return selection.contains(point) ? .openHand : .crosshair
+        guard isHolding, let area = croppedArea else { return .crosshair }
+        if isOnMoveTab(point, area: area) { return .openHand }
+        if let handle = SelectionFrame.resizeHandle(of: area, at: point) { return SelectionFrame.cursor(for: handle) }
+        return area.contains(point) ? .openHand : .crosshair
+    }
+
+    private func isOnMoveTab(_ point: CGPoint, area: CGRect) -> Bool {
+        frameReveal.target > 0 && SelectionFrame.tabZone(of: area, in: bounds).contains(point)
+    }
+
+    private func updateFrameReveal() {
+        let near = isHolding && croppedArea.flatMap { area in mouse.map { SelectionFrame.isNear($0, frame: area, in: bounds) } } == true
+        let dragging = isHolding && (moveStart != nil || resizeStart != nil)
+        let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard frameReveal.aim(at: near || dragging ? 1 : 0, time: CACurrentMediaTime(), animated: animated) else { return }
+        guard animated, revealLink == nil else { return }
+        let link = displayLink(target: self, selector: #selector(revealStep))
+        link.add(to: .main, forMode: .common)
+        revealLink = link
+    }
+
+    @objc private func revealStep() {
+        refreshDisplay()
+        guard !frameReveal.isMoving(at: CACurrentMediaTime()) else { return }
+        revealLink?.invalidate()
+        revealLink = nil
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -519,15 +548,17 @@ final class OverlayView: NSView {
         case .window:
             if let window = hoveredWindow(at: point) { session?.finish(.window(window.id, screen)) }
         case .area:
-            if isHolding, let selection {
-                if let anchor = CaptureGeometry.oppositeCorner(of: selection, near: point, tolerance: Self.cornerGrab) {
-                    dragStart = anchor
-                    dragCurrent = point
+            if isHolding, let selection, let area = croppedArea {
+                let onTab = isOnMoveTab(point, area: area)
+                if !onTab, let handle = SelectionFrame.resizeHandle(of: area, at: point) {
+                    resizeStart = (handle, selection)
+                    updateFrameReveal()
                     refreshDisplay()
                     return
                 }
-                if selection.contains(point) {
+                if onTab || selection.contains(point) {
                     moveStart = (point, selection)
+                    updateFrameReveal()
                     NSCursor.closedHand.set()
                     return
                 }
@@ -547,6 +578,13 @@ final class OverlayView: NSView {
         guard mode == .area, dragStart != nil else { return }
         let point = location(of: event)
         mouse = point
+        if let resize = resizeStart {
+            let rect = CaptureGeometry.resized(resize.rect, handle: resize.handle, to: snapped(point), within: bounds, minSize: 2)
+            dragStart = rect.origin
+            dragCurrent = CGPoint(x: rect.maxX, y: rect.maxY)
+            refreshDisplay()
+            return
+        }
         if let move = moveStart {
             let rect = CaptureGeometry.moved(
                 move.rect, by: CGVector(dx: point.x - move.point.x, dy: point.y - move.point.y), within: bounds
@@ -580,6 +618,8 @@ final class OverlayView: NSView {
         }
         guard mode == .area, let selection else { return }
         moveStart = nil
+        resizeStart = nil
+        updateFrameReveal()
         guard selection.width >= 2, selection.height >= 2 else {
             resetDrag()
             if session?.holdsSelection == true, session?.purpose != .record { session?.holdChanged(nil) }
@@ -648,7 +688,7 @@ final class OverlayView: NSView {
 
     private var magnifierPoint: CGPoint? {
         guard let mouse else { return nil }
-        if moveStart != nil || isHolding && dragStart == nil { return mouse }
+        if moveStart != nil || resizeStart != nil || isHolding && dragStart == nil { return mouse }
         if let dragCurrent, dragStart != nil { return dragCurrent }
         return snapped(mouse)
     }
@@ -691,7 +731,8 @@ final class OverlayView: NSView {
         switch mode {
         case .area:
             if let selection = visibleSelection, let area = croppedArea {
-                rects.append(area.insetBy(dx: -12, dy: -12))
+                let margin = isHolding ? SelectionFrame.paintMargin : 12
+                rects.append(area.insetBy(dx: -margin, dy: -margin))
                 rects.append(CGRect(x: selection.minX - 4, y: selection.minY - 32, width: 200, height: 34))
                 rects.append(CGRect(x: selection.minX - 4, y: selection.maxY, width: 200, height: 34))
             }
@@ -721,11 +762,17 @@ final class OverlayView: NSView {
         switch mode {
         case .area:
             if let selection = visibleSelection, let area = croppedArea {
-                context.setStrokeColor(NSColor.white.cgColor)
-                context.setLineWidth(1)
-                context.stroke(area.insetBy(dx: -0.5, dy: -0.5))
-                if isHolding { drawCornerHandles(of: area, in: context) }
-                drawSizeLabel(for: selection)
+                if isHolding {
+                    SelectionFrame.draw(
+                        area, label: sizeText(for: selection), reveal: frameReveal.value(at: CACurrentMediaTime()),
+                        in: bounds, context: context
+                    )
+                } else {
+                    context.setStrokeColor(NSColor.white.cgColor)
+                    context.setLineWidth(1)
+                    context.stroke(area.insetBy(dx: -0.5, dy: -0.5))
+                    drawSizeLabel(for: selection)
+                }
             }
             if let point = magnifierPoint, let captured { drawMagnifier(at: point, image: captured.image, in: context) }
         case .window:
@@ -740,24 +787,13 @@ final class OverlayView: NSView {
 
     }
 
-    private func drawCornerHandles(of rect: CGRect, in context: CGContext) {
-        let size: CGFloat = 8
-        for corner in [
-            CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
-            CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY),
-        ] {
-            let dot = CGRect(x: corner.x - size / 2, y: corner.y - size / 2, width: size, height: size)
-            context.setFillColor(NSColor.white.cgColor)
-            context.fillEllipse(in: dot)
-            context.setStrokeColor(Self.accent.cgColor)
-            context.setLineWidth(1.5)
-            context.strokeEllipse(in: dot)
-        }
+    private func sizeText(for selection: CGRect) -> String {
+        let pixels = CaptureGeometry.pixelRect(forSelection: selection, viewSize: bounds.size, imageSize: imageSize)
+        return "\(Int(pixels.width)) × \(Int(pixels.height))"
     }
 
     private func drawSizeLabel(for selection: CGRect) {
-        let pixels = CaptureGeometry.pixelRect(forSelection: selection, viewSize: bounds.size, imageSize: imageSize)
-        let text = "\(Int(pixels.width)) × \(Int(pixels.height))"
+        let text = sizeText(for: selection)
         var origin = CGPoint(x: selection.minX, y: selection.minY - 26)
         if origin.y < 4 { origin.y = selection.maxY + 6 }
         drawPill(text, at: origin)

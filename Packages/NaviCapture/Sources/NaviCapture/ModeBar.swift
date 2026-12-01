@@ -1,4 +1,5 @@
 import AppKit
+import NaviCore
 import SwiftUI
 
 final class ModeBarPanel: NSPanel {
@@ -16,43 +17,13 @@ final class ModeBarPanel: NSPanel {
         hasShadow = true
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        contentView = ModeBarHostingView(rootView: ModeBarView(model: model))
+        contentView = BarHostingView(rootView: ModeBarView(model: model))
     }
 
     override var canBecomeKey: Bool { false }
 
     @MainActor
     func refresh() { model.version += 1 }
-}
-
-private final class ModeBarHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self && area.userInfo?["modeBarCursor"] != nil {
-            removeTrackingArea(area)
-        }
-        addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self, userInfo: ["modeBarCursor": true]
-        ))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        NSCursor.arrow.set()
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        super.mouseMoved(with: event)
-        NSCursor.arrow.set()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        HoverTip.hide()
-    }
 }
 
 @MainActor
@@ -82,13 +53,13 @@ private struct ModeBarView: View {
             item("Fullscreen", "rectangle.inset.filled", tip: "Capture the whole screen (⇧⌘3)", on: false) {
                 if let screen = NSScreen.underMouse { session?.finish(.fullscreen(screen)) }
             }
-            Divider().frame(height: 26)
+            BarDivider()
             item("Scrolling", "arrow.up.and.down.text.horizontal", tip: "Capture a long page as it scrolls (⌥⇧⌘4)", on: session?.purpose == .scroll) { session?.purpose = .scroll }
             item("Text", "text.viewfinder", tip: "Copy the text in an area (⌥⇧⌘T)", on: session?.purpose == .text) { session?.purpose = .text }
             if session?.canRecord == true {
                 item("Record", "record.circle", tip: "Record the screen (⌥⇧⌘5)", on: session?.purpose == .record) { session?.purpose = .record }
             }
-            Divider().frame(height: 26)
+            BarDivider()
             if session?.hasHeldSelection == true, let purpose = session?.purpose, purpose != .record {
                 confirmButton(purpose) { session?.confirmHeldSelection() }
             }
@@ -105,16 +76,9 @@ private struct ModeBarView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .hoverTip("Self-timer")
-            Button { session?.finish(.cancelled) } label: {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .hoverTip("Cancel (Esc)")
+            BarCancelButton { session?.finish(.cancelled) }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 52)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .environment(\.colorScheme, .dark)
+        .barChrome()
     }
 
     private func confirmButton(_ purpose: SelectionSession.Purpose, action: @escaping () -> Void) -> some View {
@@ -124,31 +88,10 @@ private struct ModeBarView: View {
         case .text: ("Copy Text", "doc.on.doc.fill", .accentColor)
         case .scroll: ("Start Scrolling", "arrow.up.and.down", .accentColor)
         }
-        return Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(Capsule().fill(color))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .hoverTip("\(title) (Return)")
+        return BarActionButton(title, symbol: symbol, color: color, tip: "\(title) (Return)", action: action)
     }
 
     private func item(_ title: String, _ symbol: String, tip: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: symbol).font(.system(size: 15))
-                Text(title).font(.system(size: 10))
-            }
-            .frame(width: 66, height: 42)
-            .foregroundStyle(on ? Color.white : Color.primary)
-            .background(RoundedRectangle(cornerRadius: 8).fill(on ? Color.accentColor : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverTip(tip)
+        BarItem(title, symbol: symbol, tip: tip, isOn: on, action: action)
     }
 }

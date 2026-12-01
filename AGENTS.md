@@ -218,13 +218,27 @@ video editor.
   between windows (`WindowHighlight`). A click (under 5 pt of movement) picks
   that window, the same as Space window mode; a drag selects an area, even
   inside a window. Capture Text and scrolling capture have no highlight.
-- In the `⇧⌘5` all-in-one bar, a dragged area stays on screen, like macOS:
-  drag inside to move it, drag a corner to resize it, then press the bar's
-  Capture (or Copy Text, Start Scrolling) button or Return. Picking Record
-  hands the area to the record bar at once; in Record mode a drag goes
-  straight to the record bar. The record bar's Record Video / Record GIF
-  is the only button that starts a recording. `⇧⌘4` still captures as soon
-  as the drag ends.
+- In the `⇧⌘5` all-in-one bar, a dragged area stays on screen, like macOS,
+  then press the bar's Capture (or Copy Text, Start Scrolling) button or
+  Return. Picking Record hands the area to the record bar at once; in Record
+  mode a drag goes straight to the record bar. The record bar's Record or GIF
+  button is the only one that starts a recording. `⇧⌘4` still captures as
+  soon as the drag ends.
+- A held area (the `⇧⌘5` bar, and the area under the record bar) has the same
+  frame as edit after capture (`FrameAdjuster`), drawn by `NaviCore`'s
+  `SelectionFrame`: a half-white 1 pt border and rounded corner brackets 4 pt
+  outside it. Within 24 pt of the edge the brackets grow, edge ticks fade in,
+  and a move tab with the pixel size shows above the area (`FrameReveal`,
+  0.18 s). Drag any edge or corner to resize (resize cursors), the tab or the
+  inside to move, outside to start a new area. The record overlay dims 42%,
+  like edit after capture; a picked window keeps a blue outline, and a drag
+  outside it turns it into an area. The record bar fades out during a drag.
+- The record bar sits where the `⇧⌘5` bar sits (bottom center, 90 pt up) and
+  is drawn the same way: one 52 pt row on dark material, icon-over-label items
+  (Mic, Options, Fullscreen), the pixel size fields, GIF, a red Record button,
+  and cancel. Both bars are built from `NaviCore`'s `BarStyle` (`BarItem`,
+  `BarActionButton`, `BarCancelButton`, `barChrome()`, `BarHostingView`) and
+  `HoverTip`.
 - Other hotkeys: `⌥⇧⌘4` scrolling capture, `⌥⇧⌘T` capture text, `⌥⇧⌘5` record
   (press again to stop), `⌥⇧V` paste last dictation.
 - Shots leave out Navi's overlays, cards, pins, and pills (window layer above 0)
@@ -408,7 +422,7 @@ Xnapper's backgrounds, and macshot's auto-redact.
 | `App/Sources/NaviApp.swift` | Global hot keys, app wiring |
 | `App/Sources/NaviMenu.swift` | Menu bar icon and the Navi menu (`⌥⇧⌘N` opens it at the mouse) |
 | `App/Sources/SettingsPanel.swift`, `SettingsView.swift` | Settings panel: toggles, History shortcut, permissions |
-| `Packages/NaviCore` | `Inbox` (shared history store), `CaptureItem`, `HotKey` (Carbon global hotkeys) |
+| `Packages/NaviCore` | `Inbox` (shared history store), `CaptureItem`, `HotKey` (Carbon global hotkeys), shared overlay pieces (`SelectionGeometry`, `SelectionFrame`, `BarStyle`, `HoverTip`, `BackgroundCursor`) |
 | `Packages/NaviClipboard` | Pasteboard watcher, Maccy-style panel, paste |
 | `Packages/NaviRecording` | Screen recording engine, record bar, camera bubble, overlays, GIF, trim |
 | `Packages/NaviDictation` | Talk to type: Talk Key (fn by default), speech, cleanup, pill, paste |
