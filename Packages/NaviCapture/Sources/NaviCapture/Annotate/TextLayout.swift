@@ -59,6 +59,16 @@ enum TextLayout {
         laid.manager.drawGlyphs(forGlyphRange: glyphs, at: origin)
     }
 
+    static func drawOutline(_ text: String, at origin: CGPoint, fontSize: Double, width: Double, wrap: Double?) {
+        let laid = lay(text, fontSize: fontSize, color: RGBA(red: 1, green: 1, blue: 1), wrap: wrap)
+        laid.storage.addAttributes(
+            [.strokeColor: NSColor.white, .strokeWidth: -width * 200],
+            range: NSRange(location: 0, length: laid.storage.length)
+        )
+        let glyphs = laid.manager.glyphRange(for: laid.container)
+        laid.manager.drawGlyphs(forGlyphRange: glyphs, at: origin)
+    }
+
     private struct Key: Hashable {
         let text: String
         let fontSize: Double

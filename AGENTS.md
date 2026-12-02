@@ -349,6 +349,15 @@ video editor.
   line sizes; size and color change the text you are typing. Typing happens in
   an `NSTextView` laid out in image pixels (`TextLayout`, TextKit 1), the same
   layout the renderer draws, so the text does not move when you finish.
+- Finished text gets a soft halo whose color follows the pixels under it
+  (`Annotate/TextContrast.swift`), so it stays readable on any screenshot. The
+  backdrop is read in a 144 × 24 grid; each of 24 × 4 cells takes its worst 15% spot
+  against the text color, so thin text, icons, and borders underneath count. Each
+  cell picks white or near-black, then the cells are blurred together so the color
+  shifts gradually along the text (dark-edged over a light area, light-edged over a
+  dark one). The halo is a 4% outline feathered over 14% of the font size, at most
+  75% opaque, and fades to nothing where the text already reads at 3:1 (large-text
+  contrast). It is drawn when typing ends, not while the text box is open.
 - Copy and Save close the card, like CleanShot X. ⌥ + Copy keeps it open. Show
   in Finder keeps it open.
 - While the mouse is on a card: `⌘C` copy, `⌘S` save, `⌘W` close. They are

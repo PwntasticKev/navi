@@ -57,7 +57,7 @@ final class AnnotationRenderer {
         let graphics = NSGraphicsContext(cgContext: context, flipped: true)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = graphics
-        for mark in marks { draw(mark, context: context) }
+        for mark in marks { draw(mark, base: base, context: context) }
         if let selection, let mark = marks.first(where: { $0.id == selection }) {
             drawSelection(of: mark, imageWidth: CGFloat(width), context: context)
         }
@@ -89,6 +89,30 @@ final class AnnotationRenderer {
         }
     }
 
+    private func drawHalo(for mark: Annotation, base: CGImage, context: CGContext) {
+        let text = mark.text ?? ""
+        guard !text.isEmpty else { return }
+        let size = CGFloat(mark.fontSize)
+        let reach = size * TextContrast.featherWidth * 2 + 2
+        let area = mark.bounds
+            .insetBy(dx: -reach, dy: -reach)
+            .intersection(CGRect(x: 0, y: 0, width: base.width, height: base.height))
+        guard !area.isNull, area.width >= 1, area.height >= 1,
+              let tint = TextContrast.tintImage(text: mark.color, samples: TextContrast.backdrop(of: base, in: area, text: mark.color))
+        else { return }
+        context.saveGState()
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        context.setLineJoin(.round)
+        context.setShadow(offset: .zero, blur: size * TextContrast.featherWidth, color: CGColor(gray: 1, alpha: 1))
+        TextLayout.drawOutline(text, at: mark.start, fontSize: mark.fontSize, width: TextContrast.haloWidth, wrap: mark.textWidth)
+        context.setShadow(offset: .zero, blur: 0, color: nil)
+        context.setBlendMode(.sourceIn)
+        context.interpolationQuality = .high
+        Self.draw(tint, in: area.integral, context: context)
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+
     private func drawSelection(of mark: Annotation, imageWidth: CGFloat, context: CGContext) {
         let blue = CGColor(srgbRed: 0.2, green: 0.55, blue: 1, alpha: 1)
         let line = max(2, imageWidth / 800)
@@ -115,7 +139,7 @@ final class AnnotationRenderer {
         context.restoreGState()
     }
 
-    private func draw(_ mark: Annotation, context: CGContext) {
+    private func draw(_ mark: Annotation, base: CGImage, context: CGContext) {
         let width = CGFloat(mark.lineWidth)
         context.setStrokeColor(mark.color.cgColor)
         context.setFillColor(mark.color.cgColor)
@@ -150,6 +174,7 @@ final class AnnotationRenderer {
             stroke(mark.points, context: context)
             context.restoreGState()
         case .text:
+            drawHalo(for: mark, base: base, context: context)
             TextLayout.draw(mark.text ?? "", at: mark.start, fontSize: mark.fontSize, color: mark.color, wrap: mark.textWidth)
         case .counter:
             let radius = CGFloat(mark.fontSize) * 0.8
