@@ -2,7 +2,7 @@ import AppKit
 import OSLog
 
 @MainActor
-enum BackgroundCursor {
+public enum BackgroundCursor {
     private typealias DefaultConnection = @convention(c) () -> Int32
     private typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
 
@@ -17,7 +17,7 @@ enum BackgroundCursor {
         return (unsafeBitCast(connection, to: DefaultConnection.self), unsafeBitCast(setProperty, to: SetProperty.self))
     }()
 
-    static func setEnabled(_ enabled: Bool) {
+    public static func setEnabled(_ enabled: Bool) {
         guard let (defaultConnection, setProperty) = functions else {
             log.error("SetsCursorInBackground is not available; the overlay keeps the normal pointer")
             return

@@ -70,34 +70,15 @@ struct RecordingMathTests {
         #expect(cocoa == CGRect(x: -1340, y: 650, width: 400, height: 300))
     }
 
-    @Test func barGoesBelowTheRegion() {
-        let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let frame = RecordingMath.barFrame(
-            region: CGRect(x: 400, y: 400, width: 400, height: 300), barSize: CGSize(width: 300, height: 140), visible: visible
-        )
-        #expect(frame.midX == 600)
-        #expect(frame.maxY <= 400 - 12 + 0.001)
+    @Test func barSitsWhereTheAllInOneBarSits() {
+        let screen = CGRect(x: -1440, y: 0, width: 1440, height: 900)
+        let frame = RecordingMath.barFrame(barSize: CGSize(width: 760, height: 52), screen: screen)
+        #expect(frame == CGRect(x: -1100, y: 90, width: 760, height: 52))
     }
 
-    @Test func barGoesAboveWhenThereIsNoRoomBelow() {
-        let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let region = CGRect(x: 400, y: 20, width: 400, height: 300)
-        let frame = RecordingMath.barFrame(region: region, barSize: CGSize(width: 300, height: 140), visible: visible)
-        #expect(frame.minY >= region.maxY)
-    }
-
-    @Test func barGoesInsideForAFullDisplayRegion() {
-        let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let frame = RecordingMath.barFrame(region: visible, barSize: CGSize(width: 300, height: 140), visible: visible)
-        #expect(visible.contains(frame))
-    }
-
-    @Test func barStaysOnTheScreenHorizontally() {
-        let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let frame = RecordingMath.barFrame(
-            region: CGRect(x: 0, y: 400, width: 100, height: 100), barSize: CGSize(width: 300, height: 140), visible: visible
-        )
-        #expect(frame.minX >= 8)
+    @Test func barStaysOnANarrowScreen() {
+        let frame = RecordingMath.barFrame(barSize: CGSize(width: 760, height: 52), screen: CGRect(x: 0, y: 0, width: 700, height: 500))
+        #expect(frame.minX == 8)
     }
 
     @Test func typedSizeIsInPixelsAndStaysOnTheDisplay() {
@@ -177,5 +158,24 @@ struct TrimRangeTests {
         let clamped = TrimRange.resolve(start: -3, end: 50, duration: 10)
         #expect(clamped == nil)
         #expect(TrimRange.resolve(start: 5, end: 5.01, duration: 10) == nil)
+    }
+
+    @Test func viewRectBecomesTopLeftLocalArea() {
+        let area = RecordingMath.localArea(
+            forView: CGRect(x: 100, y: 600, width: 300, height: 200), displaySize: CGSize(width: 1440, height: 900)
+        )
+        #expect(area == CGRect(x: 100, y: 100, width: 300, height: 200))
+    }
+
+    @Test func localAreaStaysOnTheDisplayAndHasAMinimum() {
+        let size = CGSize(width: 1440, height: 900)
+        let tiny = RecordingMath.localArea(forView: CGRect(x: 1438, y: 0, width: 2, height: 2), displaySize: size)
+        #expect(tiny == CGRect(x: 1432, y: 892, width: 8, height: 8))
+        let outside = RecordingMath.localArea(forView: CGRect(x: 5000, y: 5000, width: 10, height: 10), displaySize: size)
+        #expect(outside == CGRect(origin: .zero, size: size))
+    }
+
+    @Test func pixelSizeLabelUsesTheScale() {
+        #expect(RecordingMath.pixelSizeLabel(points: CGSize(width: 300, height: 200.4), scale: 2) == "600 × 401")
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import NaviCore
 import Observation
 import SwiftUI
 
@@ -16,8 +17,8 @@ final class RecordBarModel {
     var heightText = ""
 
     private let displayID: CGDirectDisplayID
-    private let displayFrame: CGRect
-    private let scale: CGFloat
+    let displayFrame: CGRect
+    let scale: CGFloat
     private var windowFrame: CGRect?
 
     @ObservationIgnored var onRegionChange: (() -> Void)?
@@ -71,6 +72,29 @@ final class RecordBarModel {
         onRegionChange?()
     }
 
+    var overlayShape: RegionOverlayView.Shape? {
+        guard let frame = cocoaFrame else { return nil }
+        let rect = frame.offsetBy(dx: -displayFrame.minX, dy: -displayFrame.minY)
+        if case .window = region { return RegionOverlayView.Shape(rect: rect, isWindow: true) }
+        return RegionOverlayView.Shape(rect: rect, isWindow: false)
+    }
+
+    func pixelLabel(for viewRect: CGRect) -> String {
+        RecordingMath.pixelSizeLabel(points: viewRect.size, scale: scale)
+    }
+
+    func setArea(viewRect: CGRect) {
+        let area = RecordingMath.localArea(forView: viewRect, displaySize: displayFrame.size)
+        region = .area(displayID, area)
+        syncSizeText()
+        onRegionChange?()
+    }
+
+    var isFullscreen: Bool {
+        if case .display = region { return true }
+        return false
+    }
+
     func start(_ format: RecordingFormat) {
         applyTypedSize()
         onStart?(format)
@@ -98,47 +122,30 @@ struct RecordBarView: View {
     @Bindable var model: RecordBarModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                iconButton(
-                    model.options.microphone ? "mic.fill" : "mic.slash.fill",
-                    help: model.options.microphone ? "Microphone on" : "Microphone off",
-                    dimmed: !model.options.microphone
-                ) { model.toggleMicrophone() }
-                divider
-                optionsMenu
-                divider
-                sizeFields
-                divider
-                iconButton("arrow.up.left.and.arrow.down.right", help: "Record the whole display", dimmed: false) {
-                    model.useFullscreen()
-                }
+        HStack(spacing: 4) {
+            BarItem(
+                "Mic", symbol: model.options.microphone ? "mic.fill" : "mic.slash",
+                tip: model.options.microphone ? "Microphone on" : "Microphone off", isOn: model.options.microphone
+            ) { model.toggleMicrophone() }
+            optionsMenu
+            BarDivider()
+            sizeFields
+            BarItem("Fullscreen", symbol: "rectangle.inset.filled", tip: "Record the whole display", isOn: model.isFullscreen) {
+                model.useFullscreen()
             }
-            .frame(height: 44)
-            Rectangle().fill(.white.opacity(0.1)).frame(height: 1)
-            row("Record GIF") {
-                Text("GIF")
-                    .font(.system(size: 11, weight: .heavy))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 5).padding(.vertical, 2)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 5))
-            } action: { model.start(.gif) }
-            Rectangle().fill(.white.opacity(0.1)).frame(height: 1)
-            row("Record Video") {
-                Image(systemName: "video.fill").font(.system(size: 16))
-            } action: { model.start(.video) }
+            BarDivider()
+            BarActionButton("GIF", symbol: "photo.stack", color: Color.white.opacity(0.14), tip: "Record a GIF") {
+                model.start(.gif)
+            }
+            BarActionButton("Record", symbol: "record.circle.fill", color: .red, tip: "Record a video") {
+                model.start(.video)
+            }
+            BarCancelButton { model.onCancel?() }
+                .padding(.leading, 4)
         }
-        .frame(width: 300)
-        .background(Color(white: 0.15))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.08)))
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
+        .barChrome()
+        .fixedSize()
         .onChange(of: model.options.camera) { _, isOn in model.onCameraChange?(isOn) }
-    }
-
-    private var divider: some View {
-        Rectangle().fill(.white.opacity(0.1)).frame(width: 1)
     }
 
     private var optionsMenu: some View {
@@ -155,66 +162,36 @@ struct RecordBarView: View {
                 Text("60 fps").tag(60)
             }
         } label: {
-            Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 17))
-                .frame(width: 52, height: 44)
-                .contentShape(Rectangle())
+            BarItemLabel("Options", symbol: "slider.horizontal.3", isOn: false)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .help("Recording options")
+        .fixedSize()
+        .hoverTip("Recording options")
     }
 
     private var sizeFields: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             sizeField($model.widthText, label: "Width in pixels")
-            Text("×").foregroundStyle(.secondary)
+            Text("×").font(.system(size: 12)).foregroundStyle(.secondary)
             sizeField($model.heightText, label: "Height in pixels")
         }
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 6)
         .disabled(!model.canResize)
-        .opacity(model.canResize ? 1 : 0.6)
+        .opacity(model.canResize ? 1 : 0.5)
+        .hoverTip(model.canResize ? "Size in pixels. Return to apply" : "A window keeps its own size")
     }
 
     private func sizeField(_ text: Binding<String>, label: String) -> some View {
         TextField("", text: text)
             .textFieldStyle(.plain)
             .multilineTextAlignment(.center)
-            .font(.system(size: 14, weight: .semibold))
-            .frame(width: 56)
-            .padding(.vertical, 4)
-            .background(Color(white: 0.1), in: RoundedRectangle(cornerRadius: 5))
+            .font(.system(size: 13, weight: .medium).monospacedDigit())
+            .frame(width: 52, height: BarStyle.actionHeight)
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             .onSubmit { model.applyTypedSize() }
             .accessibilityLabel(label)
-    }
-
-    private func iconButton(_ symbol: String, help: String, dimmed: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17))
-                .foregroundStyle(dimmed ? Color(white: 0.5) : .white)
-                .frame(width: 52, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-    }
-
-    private func row<Trailing: View>(
-        _ title: String, @ViewBuilder trailing: () -> Trailing, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title).font(.system(size: 15, weight: .medium))
-                Spacer()
-                trailing()
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -224,46 +201,35 @@ private final class BarPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onCancel?() }
 }
 
-private final class OutlineView: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(rect: bounds.insetBy(dx: 1.5, dy: 1.5))
-        path.lineWidth = 2
-        path.setLineDash([6, 4], count: 2, phase: 0)
-        NSColor.systemRed.setStroke()
-        path.stroke()
-    }
-}
-
 @MainActor
 final class RecordBarController {
     let model: RecordBarModel
     private let barPanel: BarPanel
-    private let outlinePanel: NSPanel
-    private let hosting: NSHostingView<RecordBarView>
+    private let overlayPanel: RegionOverlayPanel
+    private let hosting: BarHostingView<RecordBarView>
     private var escapeMonitor: Any?
 
     init?(region: RecordingRegion, options: RecordingOptions) {
         guard let model = RecordBarModel(region: region, options: options) else { return nil }
         self.model = model
 
-        hosting = NSHostingView(rootView: RecordBarView(model: model))
+        hosting = BarHostingView(rootView: RecordBarView(model: model))
         let size = hosting.fittingSize
         barPanel = BarPanel(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
         )
         barPanel.contentView = hosting
-        Self.configure(barPanel, level: .floating, hasShadow: true)
+        Self.configure(barPanel, level: RegionOverlayPanel.barLevel, hasShadow: true)
 
-        outlinePanel = NSPanel(
-            contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
-        )
-        outlinePanel.contentView = OutlineView()
-        outlinePanel.ignoresMouseEvents = true
-        Self.configure(outlinePanel, level: .floating, hasShadow: false)
+        let overlayView = RegionOverlayView(frame: CGRect(origin: .zero, size: model.displayFrame.size))
+        overlayPanel = RegionOverlayPanel(screenFrame: model.displayFrame, view: overlayView)
+        overlayView.pixelLabel = { [weak model] rect in model?.pixelLabel(for: rect) ?? "" }
+        overlayView.onCommit = { [weak model] rect in model?.setArea(viewRect: rect) }
 
         model.onRegionChange = { [weak self] in self?.layout() }
         barPanel.onCancel = { [weak model] in model?.onCancel?() }
+        overlayView.onDragChange = { [weak self] isDragging in self?.setBarHidden(isDragging) }
     }
 
     private static func configure(_ panel: NSPanel, level: NSWindow.Level, hasShadow: Bool) {
@@ -278,12 +244,13 @@ final class RecordBarController {
     }
 
     var windowIDs: Set<CGWindowID> {
-        Set([barPanel, outlinePanel].compactMap { $0.windowNumber > 0 ? CGWindowID(exactly: $0.windowNumber) : nil })
+        Set([barPanel, overlayPanel].compactMap { $0.windowNumber > 0 ? CGWindowID(exactly: $0.windowNumber) : nil })
     }
 
     func show() {
+        BackgroundCursor.setEnabled(true)
         layout()
-        outlinePanel.orderFrontRegardless()
+        overlayPanel.orderFrontRegardless()
         barPanel.makeKeyAndOrderFront(nil)
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak model] event in
             if event.keyCode == 53 {
@@ -297,15 +264,26 @@ final class RecordBarController {
     func close() {
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         escapeMonitor = nil
+        overlayPanel.overlayView.cancelDrag()
         barPanel.orderOut(nil)
-        outlinePanel.orderOut(nil)
+        overlayPanel.orderOut(nil)
+        NSCursor.arrow.set()
+        BackgroundCursor.setEnabled(false)
     }
 
+    private func setBarHidden(_ hidden: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Self.barFadeSeconds
+            barPanel.animator().alphaValue = hidden ? 0 : 1
+        }
+        barPanel.ignoresMouseEvents = hidden
+    }
+
+    private static let barFadeSeconds: TimeInterval = 0.12
+
     private func layout() {
-        guard let region = model.cocoaFrame else { return }
-        outlinePanel.setFrame(region.insetBy(dx: -3, dy: -3), display: true)
-        let screen = NSScreen.screens.first { $0.frame.intersects(region) } ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? region
-        barPanel.setFrame(RecordingMath.barFrame(region: region, barSize: barPanel.frame.size, visible: visible), display: true)
+        guard model.cocoaFrame != nil else { return }
+        overlayPanel.overlayView.shape = model.overlayShape
+        barPanel.setFrame(RecordingMath.barFrame(barSize: barPanel.frame.size, screen: model.displayFrame), display: true)
     }
 }
