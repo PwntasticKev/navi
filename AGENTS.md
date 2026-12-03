@@ -622,6 +622,14 @@ permissions. Donovan's own copy is the release in `/Applications`. `App/Navi.ent
 microphone and camera entitlements that the hardened runtime needs. Keep a stable signature so macOS keeps the Accessibility and
 Screen Recording permissions between builds.
 
+Windows ships in the same GitHub release, with the same version. `release.yml` builds
+it on `windows-latest` (`windows/scripts/package.ps1`: self-contained x64 and ARM64,
+Velopack), installs, updates, and uninstalls it (`install-test.ps1`), and after the Mac release is out
+`scripts/windows-publish.sh` adds the installers, update packages, and feeds. A Windows failure never stops the Mac
+release; rerun the failed jobs to add Windows later. The app checks GitHub daily
+(`windows/App/Updater.cs`). Windows builds are not code signed yet, and the release
+notes call them a preview until the capture features work.
+
 ## Windows
 
 A second native app with the same features, look, and behavior, under `windows/`.

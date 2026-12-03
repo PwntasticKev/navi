@@ -53,6 +53,38 @@ jobs:
           scripts/release-plan.sh "$VERSION" "$NOTES"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+  windows:
+    name: Build Windows preview
+    needs: plan
+    if: needs.plan.outputs.due == 'true' || inputs.rehearse
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: windows/global.json
+      - run: dotnet test windows/Navi.slnx -c Release
+      - run: dotnet tool install -g vpk --version 1.2.0
+      - name: Package x64 and ARM64
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          ./windows/scripts/package.ps1 -Version $env:VERSION -Arch x64 -Out dist
+          ./windows/scripts/package.ps1 -Version $env:VERSION -Arch arm64 -Out dist
+          ./windows/scripts/package.ps1 -Version 0.0.1 -Arch x64 -Out old
+      - name: Install, update, and uninstall
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: ./windows/scripts/install-test.ps1 -Old old -New dist -NewVersion $env:VERSION
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-release
+          path: dist
+          if-no-files-found: error
+
   release:
     needs: plan
     if: needs.plan.outputs.due == 'true' || inputs.rehearse
@@ -112,3 +144,26 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+  # Runs after the Mac release, so a Windows failure never stops a Mac update.
+  windows-publish:
+    name: Add Windows to the release
+    needs: [plan, windows, release]
+    if: ${{ !inputs.rehearse }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-release
+          path: dist
+      - name: Upload and add the download links
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/windows-publish.sh "$VERSION" dist

@@ -1,5 +1,6 @@
 using System.Windows;
 using Navi.Core;
+using Velopack;
 
 namespace Navi.App;
 
@@ -14,6 +15,7 @@ public static class Program
     [STAThread]
     public static int Main()
     {
+        VelopackApp.Build().OnBeforeUninstallFastCallback(_ => StartupRegistration.Apply(enabled: false)).Run();
         using var single = new Mutex(initiallyOwned: true, $@"Local\{NaviPaths.AppName(IsDev)}.SingleInstance", out var first);
         if (!first) return 0;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
