@@ -25,9 +25,35 @@ jobs:
         working-directory: windows
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           global-json-file: windows/global.json
       - run: dotnet build Navi.slnx -c Release
       - run: dotnet test Navi.slnx -c Release --no-build
       - run: dotnet format Navi.slnx --verify-no-changes
+
+  package:
+    name: Package, install, and update
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: windows/global.json
+      - run: dotnet tool install -g vpk --version 1.2.0
+      - run: |
+          ./windows/scripts/package.ps1 -Version 999.0.0 -Arch x64 -Out dist
+          ./windows/scripts/package.ps1 -Version 999.0.0 -Arch arm64 -Out dist
+          ./windows/scripts/package.ps1 -Version 0.0.1 -Arch x64 -Out old
+      - run: ./windows/scripts/install-test.ps1 -Old old -New dist -NewVersion 999.0.0 -Shots shots
+      - name: Error log
+        if: always()
+        run: Get-Content "$env:APPDATA/Navi/navi.log" -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: windows-package
+          path: |
+            shots
+            dist/*.json

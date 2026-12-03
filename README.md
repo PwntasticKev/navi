@@ -110,6 +110,9 @@ Inspired by Wispr Flow. The speech engine comes from [Hex](https://github.com/an
 2. Unzip it and drag **Navi** into **Applications**.
 3. Open it. Navi is signed and notarized by Apple, so it opens without a warning.
 
+A Windows 11 preview is being built. It has only the menu and settings so far. Get it
+under "Windows preview" on the [Releases page](https://github.com/donovanhiland/navi/releases).
+
 Navi updates itself. It checks once a day, or use **Check for Updates…** in the Navi menu.
 
 ### First launch

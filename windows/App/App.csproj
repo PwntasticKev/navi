@@ -7,6 +7,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RootNamespace>Navi.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Navi.ico</ApplicationIcon>
     <StartupObject>Navi.App.Program</StartupObject>
     <NoWarn>$(NoWarn);CA1515;WFO0003</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -21,6 +22,9 @@
   <ItemGroup>
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Velopack" Version="1.2.0" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Navi.Core/Navi.Core.csproj" />

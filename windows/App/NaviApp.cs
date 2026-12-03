@@ -6,13 +6,12 @@ namespace Navi.App;
 
 public sealed class NaviApp : IDisposable
 {
-    private const string ReleasesUrl = "https://github.com/donovanhiland/navi/releases";
-
     private static readonly HashSet<MenuCommand> Built = [MenuCommand.Settings, MenuCommand.CheckForUpdates, MenuCommand.Quit];
 
     private readonly Application application;
     private readonly SettingsStore settings;
     private readonly Inbox inbox;
+    private readonly Updater updater;
     private TrayIcon? tray;
     private HotKeys? hotKeys;
     private NaviPopup? open;
@@ -23,6 +22,7 @@ public sealed class NaviApp : IDisposable
         var directory = NaviPaths.DataDirectory(Program.IsDev);
         settings = new SettingsStore(directory);
         inbox = new Inbox(directory);
+        updater = new Updater(application.Shutdown);
     }
 
     public void Start()
@@ -34,11 +34,13 @@ public sealed class NaviApp : IDisposable
         RegisterHotKeys();
         StartupRegistration.Apply(settings.Current.StartWithWindows);
         settings.Changed += OnSettingsChanged;
+        updater.Start();
     }
 
     public void Dispose()
     {
         settings.Changed -= OnSettingsChanged;
+        updater.Dispose();
         open?.Close();
         hotKeys?.Dispose();
         tray?.Dispose();
@@ -98,7 +100,7 @@ public sealed class NaviApp : IDisposable
                 application.Dispatcher.BeginInvoke(() => ShowSettings(at));
                 break;
             case MenuCommand.CheckForUpdates:
-                Shell.Open(ReleasesUrl);
+                updater.CheckNow();
                 break;
             case MenuCommand.Quit:
                 application.Shutdown();
