@@ -1462,7 +1462,7 @@ const MAP = [
   ['Capture'],
   ['Area, window, fullscreen', 'ScreenCaptureKit', 'Windows.Graphics.Capture (monitor and <code>CreateForWindow</code>)', 'same'],
   ['Overlay shows at once, frozen frames arrive after', 'SCScreenshotManager', 'Layered topmost window per display, WGC frame grab', 'same'],
-  ['Magnifier: 92 pt, 11 px, hex strip, right-drag resize and zoom, glides at edges', 'Magnifier.swift', 'Same logic in Navi.Capture.Logic, drawn in WPF', 'same'],
+  ['Magnifier: 76 pt, 9 px, hex strip, right-drag resize and zoom, sits on the side of the cursor away from the area while dragging, glides at edges', 'Magnifier.swift (MagnifierPlacement)', 'Same logic in Navi.Capture.Logic, drawn in WPF', 'same'],
   ['Window shot with nothing behind it', '<code>SCContentFilter(desktopIndependentWindow:)</code>', 'WGC <code>CreateForWindow</code>, <code>IsBorderRequired</code> = false', 'same'],
   ['Shots leave out Navi overlays, cards, pins, pill', 'Window layer above 0', '<code>SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>', 'same'],
   ['Crosshair while Navi stays in the background', 'BackgroundCursor (SetsCursorInBackground)', 'Overlay owns the cursor with <code>WS_EX_NOACTIVATE</code>', 'simple'],

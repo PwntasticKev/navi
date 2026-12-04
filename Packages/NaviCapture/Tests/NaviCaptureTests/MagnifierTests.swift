@@ -72,6 +72,36 @@ import Testing
         #expect(glide.heading == CGVector(dx: -1, dy: -1))
     }
 
+    @Test func staysOutsideTheAreaInEveryDragDirection() {
+        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let panel = CGSize(width: 92, height: 114)
+        let start = CGPoint(x: 500, y: 400)
+        let ends = [CGPoint(x: 700, y: 250), CGPoint(x: 300, y: 250), CGPoint(x: 700, y: 600), CGPoint(x: 300, y: 600)]
+        for end in ends {
+            let area = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
+            let preferred = MagnifierPlacement.awaySide(of: end, from: area, last: MagnifierPlacement.standardSide)
+            let side = MagnifierPlacement.side(for: end, panel: panel, in: bounds, preferred: preferred)
+            let frame = MagnifierPlacement.frame(for: end, panel: panel, side: side)
+            #expect(!frame.intersects(area))
+        }
+    }
+
+    @Test func awaySideKeepsAnAxisWithNoLean() {
+        let last = CGVector(dx: -1, dy: 1)
+        let area = CGRect(x: 0, y: 0, width: 100, height: 100)
+        #expect(MagnifierPlacement.awaySide(of: CGPoint(x: 50, y: 10), from: area, last: last) == CGVector(dx: -1, dy: -1))
+        #expect(MagnifierPlacement.awaySide(of: CGPoint(x: 90, y: 50), from: area, last: last) == CGVector(dx: 1, dy: 1))
+    }
+
+    @Test func leftDragFlipsRightOnlyAtTheEdge() {
+        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let panel = CGSize(width: 92, height: 114)
+        let upLeft = CGVector(dx: -1, dy: 1)
+        #expect(MagnifierPlacement.side(for: CGPoint(x: 300, y: 400), panel: panel, in: bounds, preferred: upLeft) == upLeft)
+        #expect(MagnifierPlacement.side(for: CGPoint(x: 50, y: 400), panel: panel, in: bounds, preferred: upLeft) == CGVector(dx: 1, dy: 1))
+        #expect(MagnifierPlacement.side(for: CGPoint(x: 300, y: 750), panel: panel, in: bounds, preferred: upLeft) == CGVector(dx: -1, dy: -1))
+    }
+
     @Test func frameLeavesTheGapToTheCursor() {
         let frame = MagnifierPlacement.frame(
             for: CGPoint(x: 100, y: 300), panel: CGSize(width: 92, height: 114), side: CGVector(dx: 1, dy: -1)

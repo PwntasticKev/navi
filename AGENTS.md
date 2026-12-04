@@ -265,8 +265,11 @@ video editor.
   windows are all on another Space, which is often the case for the "front"
   app after a swipe between Spaces. Editor windows are ordered front before
   Navi activates, for the same reason.
-- The area magnifier is a 76 pt rounded square, 9 pixels across, 20 pt right
-  of and below the cursor, with a hex color strip. It glides to the other side
+- The area magnifier is a 76 pt rounded square, 9 pixels across, 20 pt from
+  the cursor, with a hex color strip. Before a drag it sits right of and below
+  the cursor. During a drag, resize, or move it sits on the side of the cursor
+  away from the middle of the area, so it never covers the area in any drag
+  direction. It glides to the other side
   at a display edge and goes back only with 40 pt to spare, so it never
   flips back and forth at the edge. Right-drag: up/down resizes it, left/right zooms. Both
   are kept (`capture.magnifierSize`, `capture.magnifierPixels`).

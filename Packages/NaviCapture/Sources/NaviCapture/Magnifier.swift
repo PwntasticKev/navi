@@ -54,12 +54,29 @@ enum MagnifierPlacement {
     static let glideDuration: Double = 0.12
     static let switchBack: CGFloat = 40
 
-    static func side(for point: CGPoint, panel: CGSize, in bounds: CGRect, current: CGVector? = nil) -> CGVector {
-        let rightSlack = (current?.dx ?? 1) < 0 ? switchBack : 0
-        let belowSlack = (current?.dy ?? -1) > 0 ? switchBack : 0
-        let right = point.x + gap + panel.width + rightSlack <= bounds.maxX - margin
-        let below = point.y - gap - panel.height - belowSlack >= bounds.minY + margin
-        return CGVector(dx: right ? 1 : -1, dy: below ? -1 : 1)
+    static let standardSide = CGVector(dx: 1, dy: -1)
+
+    static func side(
+        for point: CGPoint, panel: CGSize, in bounds: CGRect, current: CGVector? = nil, preferred: CGVector = standardSide
+    ) -> CGVector {
+        let dx: CGFloat = preferred.dx < 0 ? -1 : 1
+        let dy: CGFloat = preferred.dy > 0 ? 1 : -1
+        let xSlack = (current?.dx ?? dx) * dx < 0 ? switchBack : 0
+        let ySlack = (current?.dy ?? dy) * dy < 0 ? switchBack : 0
+        let xFits = dx > 0
+            ? point.x + gap + panel.width + xSlack <= bounds.maxX - margin
+            : point.x - gap - panel.width - xSlack >= bounds.minX + margin
+        let yFits = dy < 0
+            ? point.y - gap - panel.height - ySlack >= bounds.minY + margin
+            : point.y + gap + panel.height + ySlack <= bounds.maxY - margin
+        return CGVector(dx: xFits ? dx : -dx, dy: yFits ? dy : -dy)
+    }
+
+    static func awaySide(of point: CGPoint, from area: CGRect, last: CGVector) -> CGVector {
+        CGVector(
+            dx: point.x > area.midX ? 1 : point.x < area.midX ? -1 : last.dx,
+            dy: point.y > area.midY ? 1 : point.y < area.midY ? -1 : last.dy
+        )
     }
 
     static func frame(for point: CGPoint, panel: CGSize, side: CGVector) -> CGRect {
