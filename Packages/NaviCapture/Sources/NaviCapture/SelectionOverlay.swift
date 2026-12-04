@@ -360,6 +360,7 @@ final class OverlayView: NSView {
     private var magnifierResize: (start: MagnifierStyle, drag: CGVector, cursor: CGPoint)?
     private var showStyleUntil: CFTimeInterval = 0
     private var magnifierGlide = MagnifierGlide()
+    private var preferredMagnifierSide = MagnifierPlacement.standardSide
     private var glideLink: CADisplayLink?
 
     static let cameraCursor: NSCursor = {
@@ -423,6 +424,7 @@ final class OverlayView: NSView {
     func resetDrag() {
         dragStart = nil
         dragCurrent = nil
+        preferredMagnifierSide = MagnifierPlacement.standardSide
         pressPoint = nil
         dragBegan = false
         isHolding = false
@@ -569,6 +571,7 @@ final class OverlayView: NSView {
             dragBegan = false
             dragStart = snapped(point)
             dragCurrent = dragStart
+            preferredMagnifierSide = MagnifierPlacement.standardSide
             updateHighlight()
             refreshDisplay()
         }
@@ -817,7 +820,12 @@ final class OverlayView: NSView {
     }
 
     private func shownMagnifierSide(for point: CGPoint, panel: CGSize) -> CGVector {
-        let target = MagnifierPlacement.side(for: point, panel: panel, in: bounds, current: magnifierGlide.heading)
+        if dragStart != nil, let selection {
+            preferredMagnifierSide = MagnifierPlacement.awaySide(of: point, from: selection, last: preferredMagnifierSide)
+        }
+        let target = MagnifierPlacement.side(
+            for: point, panel: panel, in: bounds, current: magnifierGlide.heading, preferred: preferredMagnifierSide
+        )
         let animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let side = magnifierGlide.side(toward: target, at: CACurrentMediaTime(), animates: animates)
         if magnifierGlide.isGliding, glideLink == nil {
