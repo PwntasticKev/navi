@@ -138,6 +138,8 @@ public final class CaptureFeature {
 
     public func closeAllCards() { cards.closeAll() }
 
+    public var hasCards: Bool { cards.hasCards }
+
     public static func showMessage(_ message: String) { Toast.show(message) }
 
     public var hasPins: Bool { !pins.isEmpty }

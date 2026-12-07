@@ -8,8 +8,6 @@ final class NaviMenu: NSObject, NSMenuDelegate {
     private unowned let app: AppDelegate
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
-    private var menuTopLeft: CGPoint = .zero
-    private var opensAtMouse = false
 
     init(app: AppDelegate) {
         self.app = app
@@ -21,17 +19,7 @@ final class NaviMenu: NSObject, NSMenuDelegate {
 
     func popUpAtMouse() {
         NSApp.activate()
-        opensAtMouse = true
-        defer { opensAtMouse = false }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        if !opensAtMouse, let frame = statusItem.button?.window?.frame {
-            menuTopLeft = CGPoint(x: frame.minX, y: frame.minY)
-        } else {
-            menuTopLeft = NSEvent.mouseLocation
-        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -40,21 +28,8 @@ final class NaviMenu: NSObject, NSMenuDelegate {
 
         let ownsKeys = capture.settings.useNaviScreenshotKeys == true
         menu.addItem(item("All-in-One", key: ownsKeys ? "5" : "", [.command, .shift]) { capture.captureAllInOne() })
-        menu.addItem(item("Capture Area", key: ownsKeys ? "4" : "", [.command, .shift]) { capture.captureArea() })
-        menu.addItem(item("Capture Window") { capture.captureWindow() })
-        menu.addItem(item("Capture Fullscreen", key: ownsKeys ? "3" : "", [.command, .shift]) {
-            capture.captureFullscreen()
-        })
-        menu.addItem(item("Scrolling Capture", key: "4", [.command, .shift, .option]) { capture.captureScrolling() })
-        menu.addItem(item("Capture Text", key: "t", [.command, .shift, .option]) { capture.captureText() })
         menu.addItem(shortcutItem("Pick Color", app.pickColorShortcut) { capture.pickColor() })
-        let timer = NSMenuItem(title: "Self-Timer", action: nil, keyEquivalent: "")
-        timer.submenu = NSMenu()
-        for seconds in [3, 5, 10] {
-            timer.submenu?.addItem(item("\(seconds) Seconds") { capture.captureArea(timer: seconds) })
-        }
-        menu.addItem(timer)
-        menu.addItem(.separator())
+        menu.addItem(captureSubmenu(ownsKeys: ownsKeys))
         if app.recording.isRecording {
             menu.addItem(item("Stop Recording", key: "5", [.command, .shift, .option]) { [app] in app.recording.stop() })
         } else {
@@ -66,19 +41,39 @@ final class NaviMenu: NSObject, NSMenuDelegate {
             })
         }
         menu.addItem(.separator())
-        menu.addItem(item("Close All Cards") { capture.closeAllCards() })
+        menu.addItem(shortcutItem("Open History", app.historyShortcut) { [app] in app.clipboard.togglePanel() })
+        if capture.hasCards {
+            menu.addItem(item("Close All Cards") { capture.closeAllCards() })
+        }
         if capture.hasPins {
             menu.addItem(item("Unlock Pinned Shots") { capture.unlockPins() })
             menu.addItem(item("Close Pinned Shots") { capture.closeAllPins() })
         }
         menu.addItem(.separator())
-        menu.addItem(shortcutItem("Open History", app.historyShortcut) { [app] in app.clipboard.togglePanel() })
-        menu.addItem(.separator())
-        menu.addItem(item("Settings…", key: ",", .command) { [app, weak self] in
-            app.showSettings(at: self?.menuTopLeft ?? NSEvent.mouseLocation)
-        })
-        menu.addItem(item("Check for Updates…") { [app] in app.updater.checkForUpdates(nil) })
+        menu.addItem(item("Settings…", key: ",", .command) { [app] in app.showSettings() })
         menu.addItem(item("Quit Navi", key: "q", .command) { NSApp.terminate(nil) })
+    }
+
+    private func captureSubmenu(ownsKeys: Bool) -> NSMenuItem {
+        let capture = app.capture
+        let submenu = NSMenu()
+        submenu.addItem(item("Area", key: ownsKeys ? "4" : "", [.command, .shift]) { capture.captureArea() })
+        submenu.addItem(item("Window") { capture.captureWindow() })
+        submenu.addItem(item("Fullscreen", key: ownsKeys ? "3" : "", [.command, .shift]) {
+            capture.captureFullscreen()
+        })
+        submenu.addItem(item("Scrolling", key: "4", [.command, .shift, .option]) { capture.captureScrolling() })
+        submenu.addItem(item("Text", key: "t", [.command, .shift, .option]) { capture.captureText() })
+        submenu.addItem(.separator())
+        let timer = NSMenuItem(title: "Self-Timer", action: nil, keyEquivalent: "")
+        timer.submenu = NSMenu()
+        for seconds in [3, 5, 10] {
+            timer.submenu?.addItem(item("\(seconds) Seconds") { capture.captureArea(timer: seconds) })
+        }
+        submenu.addItem(timer)
+        let parent = NSMenuItem(title: "Capture", action: nil, keyEquivalent: "")
+        parent.submenu = submenu
+        return parent
     }
 
     private func shortcutItem(

@@ -251,7 +251,7 @@ video editor.
   `HoverTip`.
 - Other hotkeys: `⌥⇧⌘4` scrolling capture, `⌥⇧⌘T` capture text, `⌥⇧⌘C` pick color (changeable), `⌥⇧⌘5` record
   (press again to stop), `⌥⇧V` paste last dictation.
-- Pick Color (its own shortcut, `⌥⇧⌘C` by default, changed in Settings > Color; the
+- Pick Color (its own shortcut, `⌥⇧⌘C` by default, changed in Settings > Capture; the
   menu; or Color in the `⇧⌘5` bar) is ready to pick at once: the selection overlay
   with no dim and only the magnifier. A click (or Return) copies the pixel under the
   cursor as "Copy As" in Settings (`CaptureSettings.colorFormat`, default `#RRGGBB`;
@@ -411,14 +411,19 @@ video editor.
   image in that list opens the markup editor (saved marks stay editable); Done
   updates the history item and its open card. `NaviClipboard` reaches capture
   only through `ClipboardFeature.onAnnotate`, wired in the app.
-- The Navi menu holds actions only. Every on/off setting, the History
-  shortcut, Clear History, and the permissions live in the Settings panel
-  (`Settings…`, `⌘,` in the menu; `App/Sources/SettingsPanel.swift` and
-  `SettingsView.swift`). It pops up where the Navi menu was (under the menu
-  bar icon, or at the mouse after `⌥⇧⌘N`) and looks like that menu: section
-  titles, separators, a rounded hover highlight, and its own accent-colored
-  switches (AppKit switches draw grey because Navi is never the active app).
-  A click anywhere on a row flips it. Esc, ⌘W, or a click away closes it.
+- The Navi menu holds actions only: All-in-One, a Capture submenu (Area,
+  Window, Fullscreen, Scrolling, Text, Self-Timer), Record Screen, Paste Last
+  Dictation (while talk to type is on), Open History, Close All Cards (only
+  while a card is open), the pin items (only while a pin is open), Settings,
+  and Quit. Every on/off setting lives in the Settings window (`Settings…`,
+  `⌘,` in the menu; `App/Sources/SettingsWindow.swift` and `SettingsView.swift`).
+  It is a normal macOS window with a sidebar like System Settings: Capture
+  (screenshot keys, after a shot, save folder, hide desktop icons), Talk to
+  Type (the talk key; its options show only while talk to type is on),
+  Vocabulary, History (shortcut, clear), Permissions (an orange dot in the
+  sidebar while one is off), and About (version, Check Now for updates).
+  Opening it activates Navi; Navi stays a menu bar app with no Dock icon.
+  ⌘W or the close button closes it, and it reopens where it was.
 - `⌥⇧⌘N` opens the Navi menu at the mouse. The menu shows `⇧⌘3`, `⇧⌘4`, and `⇧⌘5` beside
   their items only while Navi owns those keys. The same menu shows from the
   menu bar icon. It is an AppKit `NSStatusItem` menu, built in `NaviMenu`.
@@ -461,7 +466,7 @@ Xnapper's backgrounds, and macshot's auto-redact.
 | `project.yml` | XcodeGen spec. The `.xcodeproj` is generated and gitignored |
 | `App/Sources/NaviApp.swift` | Global hot keys, app wiring |
 | `App/Sources/NaviMenu.swift` | Menu bar icon and the Navi menu (`⌥⇧⌘N` opens it at the mouse) |
-| `App/Sources/SettingsPanel.swift`, `SettingsView.swift` | Settings panel: toggles, History shortcut, permissions |
+| `App/Sources/SettingsWindow.swift`, `SettingsView.swift`, `VocabularySettingsView.swift` | Settings window: sidebar pages for capture, talk to type, vocabulary, history, permissions, about |
 | `Packages/NaviCore` | `Inbox` (shared history store), `CaptureItem`, `HotKey` (Carbon global hotkeys), shared overlay pieces (`SelectionGeometry`, `SelectionFrame`, `BarStyle`, `HoverTip`, `BackgroundCursor`) |
 | `Packages/NaviClipboard` | Pasteboard watcher, Maccy-style panel, paste |
 | `Packages/NaviRecording` | Screen recording engine, record bar, camera bubble, overlays, GIF, trim |
