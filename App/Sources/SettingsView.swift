@@ -38,6 +38,10 @@ final class SettingsModel {
     var captureKeys: [Toggle] = []
     var afterShot: [Toggle] = []
     var whileCapturing: [Toggle] = []
+    var color: [Toggle] = []
+    var colorChoices: [Choice] = []
+    var pickColorShortcut: @MainActor () -> String = { "" }
+    var changePickColorShortcut: @MainActor () -> Void = {}
     var talkToType: [Toggle] = []
     var talkToTypeOptions: [Toggle] = []
     var talkToTypeChoices: [Choice] = []
@@ -95,6 +99,11 @@ final class SettingsModel {
     var currentTalkKey: String {
         _ = revision
         return talkKey()
+    }
+
+    var currentPickColorShortcut: String {
+        _ = revision
+        return pickColorShortcut()
     }
 
     var currentHistoryShortcut: String {
@@ -255,6 +264,22 @@ private struct CapturePage: View {
                 ToggleRows(toggles: model.shown(model.whileCapturing), model: model)
             } header: {
                 SectionTitle("While capturing")
+            }
+            Section {
+                LabeledContent("Pick Color") {
+                    HStack(spacing: 8) {
+                        Text(model.currentPickColorShortcut).foregroundStyle(.secondary)
+                        Button("Change…", action: model.changePickColorShortcut)
+                    }
+                }
+                ForEach(model.shown(model.colorChoices)) { choice in
+                    Picker(choice.title, selection: model.binding(choice)) {
+                        ForEach(choice.options) { Text($0.title).tag($0.id) }
+                    }
+                }
+                ToggleRows(toggles: model.shown(model.color), model: model)
+            } header: {
+                SectionTitle("Color")
             }
         }
         .formStyle(.grouped)

@@ -109,6 +109,15 @@ public final class CaptureFeature {
 
     public func captureScrolling() { startSelection(.area, purpose: .scroll) }
 
+    public static func preview(_ sound: PickSound) { PickSoundPlayer.play(sound) }
+
+    public func pickColor() {
+        startSelection(.area, purpose: .color)
+        guard let session, session.purpose == .color else { return }
+        session.keepsPicking = settings.keepsPickingColors
+        session.onColorPicked = { [weak self] color, screen in self?.copyColor(color, on: screen) }
+    }
+
     public func captureArea(timer seconds: Int) { startSelection(.area, purpose: .screenshot, timer: seconds) }
 
     public func pickRecordingRegion() { startSelection(.area, purpose: .record) }
@@ -321,13 +330,19 @@ public final class CaptureFeature {
                     ))
                 }
                 return
-            case .cancelled:
+            case .cancelled, .color:
                 break
             }
         }
         let sourceApp = FocusHandoff.giveBack(to: previousApp)
         switch (outcome, purpose) {
         case (.cancelled, _):
+            isBusy = false
+
+        case let (.color(color, screen), _):
+            isBusy = false
+            copyColor(color, on: screen)
+        case (.area, .color):
             isBusy = false
 
         case let (.fullscreen(screen), .record):
@@ -714,6 +729,14 @@ public final class CaptureFeature {
         inbox.add(text: text, sourceApp: "Navi OCR")
         let preview = text.replacingOccurrences(of: "\n", with: " ")
         Toast.show("Copied: \(preview.prefix(60))\(preview.count > 60 ? "…" : "")", on: screen)
+    }
+
+    private func copyColor(_ color: PixelColor, on screen: NSScreen) {
+        let text = settings.colorFormat.string(for: color)
+        PickSoundPlayer.play(settings.pickSound)
+        NaviPasteboardBridge.write(text)
+        inbox.add(text: text, sourceApp: "Navi Color")
+        Toast.show("Copied \(text)", swatch: color.cgColor, on: screen)
     }
 
     private func openBackground(_ card: Card) {

@@ -28,6 +28,7 @@ final class NaviMenu: NSObject, NSMenuDelegate {
 
         let ownsKeys = capture.settings.useNaviScreenshotKeys == true
         menu.addItem(item("All-in-One", key: ownsKeys ? "5" : "", [.command, .shift]) { capture.captureAllInOne() })
+        menu.addItem(shortcutItem("Pick Color", app.pickColorShortcut) { capture.pickColor() })
         menu.addItem(captureSubmenu(ownsKeys: ownsKeys))
         if app.recording.isRecording {
             menu.addItem(item("Stop Recording", key: "5", [.command, .shift, .option]) { [app] in app.recording.stop() })

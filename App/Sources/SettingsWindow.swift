@@ -36,6 +36,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func show(page: SettingsPage? = nil) {
         if let page { model.page = page }
+        model.color = colorToggles()
+        model.colorChoices = colorChoices()
+        model.pickColorShortcut = { [app] in app.pickColorShortcut.display }
+        model.changePickColorShortcut = { [app] in app.changePickColorShortcut() }
         model.talkToType = talkToTypeToggles()
         model.talkToTypeOptions = talkToTypeOptions()
         model.refresh()
@@ -123,6 +127,39 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 self?.model.refresh()
             }
         }
+    }
+
+    private func colorChoices() -> [SettingsModel.Choice] {
+        let settings = app.capture.settings
+        return [
+            .init(
+                id: "colorFormat", title: "Copy As",
+                options: ColorFormat.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+                get: { settings.colorFormat.rawValue },
+                set: { settings.colorFormat = ColorFormat(rawValue: $0) ?? .standard }
+            ),
+            .init(
+                id: "pickSound", title: "Sound",
+                options: PickSound.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+                get: { settings.pickSound.rawValue },
+                set: {
+                    let sound = PickSound(rawValue: $0) ?? .standard
+                    settings.pickSound = sound
+                    CaptureFeature.preview(sound)
+                }
+            ),
+        ]
+    }
+
+    private func colorToggles() -> [SettingsModel.Toggle] {
+        let settings = app.capture.settings
+        return [
+            .init(
+                id: "keepsPickingColors", title: "Keep Picking",
+                detail: "Stays open for more clicks; Esc closes",
+                get: { settings.keepsPickingColors }, set: { settings.keepsPickingColors = $0 }
+            ),
+        ]
     }
 
     private func captureKeyToggles() -> [SettingsModel.Toggle] {

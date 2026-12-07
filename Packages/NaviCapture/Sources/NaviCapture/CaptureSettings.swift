@@ -51,6 +51,18 @@ public final class CaptureSettings {
         didSet { defaults.set(useNaviScreenshotKeys, forKey: Keys.useNaviScreenshotKeys) }
     }
 
+    public var colorFormat: ColorFormat {
+        didSet { defaults.set(colorFormat.rawValue, forKey: Keys.colorFormat) }
+    }
+
+    public var pickSound: PickSound {
+        didSet { defaults.set(pickSound.rawValue, forKey: Keys.pickSound) }
+    }
+
+    public var keepsPickingColors: Bool {
+        didSet { defaults.set(keepsPickingColors, forKey: Keys.keepsPickingColors) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         hideDesktopIcons = defaults.bool(forKey: Keys.hideDesktopIcons)
@@ -59,9 +71,15 @@ public final class CaptureSettings {
         editAfterCapture = defaults.bool(forKey: Keys.editAfterCapture)
         autoCloseSeconds = defaults.double(forKey: Keys.autoCloseSeconds)
         useNaviScreenshotKeys = defaults.object(forKey: Keys.useNaviScreenshotKeys) as? Bool
+        colorFormat = defaults.string(forKey: Keys.colorFormat).flatMap(ColorFormat.init(rawValue:)) ?? .standard
+        pickSound = defaults.string(forKey: Keys.pickSound).flatMap(PickSound.init(rawValue:)) ?? .standard
+        keepsPickingColors = defaults.bool(forKey: Keys.keepsPickingColors)
     }
 
     private enum Keys {
+        static let colorFormat = "capture.colorFormat"
+        static let pickSound = "capture.pickSound"
+        static let keepsPickingColors = "capture.keepsPickingColors"
         static let hideDesktopIcons = "capture.hideDesktopIcons"
         static let saveFolder = "capture.saveFolder"
         static let copyToClipboard = "capture.copyToClipboard"

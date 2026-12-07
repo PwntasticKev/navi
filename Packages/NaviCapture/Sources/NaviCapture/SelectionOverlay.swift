@@ -8,26 +8,29 @@ final class SelectionSession {
     enum Mode { case area, window }
 
     enum Purpose: Equatable {
-        case screenshot, text, scroll, record
+        case screenshot, text, scroll, record, color
     }
 
     enum Outcome {
         case area(CapturedImage, NSScreen, rect: CGRect)
         case window(CGWindowID, NSScreen)
         case fullscreen(NSScreen)
+        case color(PixelColor, NSScreen)
         case cancelled
     }
 
     private(set) var mode: Mode
     var purpose: Purpose = .screenshot {
         didSet {
-            if purpose == .text || purpose == .scroll { mode = .area }
+            if purpose == .text || purpose == .scroll || purpose == .color { mode = .area }
             refresh()
             if purpose == .record, oldValue != .record, hasHeldSelection { confirmHeldSelection() }
         }
     }
 
     var timer = 0
+    var keepsPicking = false
+    var onColorPicked: ((PixelColor, NSScreen) -> Void)?
     var showsModeBar = false
     var canRecord = false
     var holdsSelection = false
@@ -76,7 +79,7 @@ final class SelectionSession {
             case kVK_Escape: finish(.cancelled)
             case kVK_Space: toggleMode()
             case kVK_Return, kVK_ANSI_KeypadEnter: confirmHeldSelection()
-            default: break
+            default: nudgeColorPicker(keyCode: Int(event.keyCode), shift: event.modifierFlags.contains(.shift))
             }
             return nil
         }
@@ -85,7 +88,7 @@ final class SelectionSession {
             HotKey(keyCode: UInt32(kVK_Space), modifiers: 0) { [weak self] in self?.toggleMode() },
             HotKey(keyCode: UInt32(kVK_Return), modifiers: 0) { [weak self] in self?.confirmHeldSelection() },
             HotKey(keyCode: UInt32(kVK_ANSI_KeypadEnter), modifiers: 0) { [weak self] in self?.confirmHeldSelection() },
-        ].compactMap { $0 }
+        ].compactMap { $0 } + colorPickerKeys()
         guard revealAfterFreeze else {
             reveal()
             return
@@ -142,7 +145,45 @@ final class SelectionSession {
     }
 
     func confirmHeldSelection() {
+        if purpose == .color {
+            overlays.first { $0.overlayView.screen == NSScreen.underMouse }?.overlayView.pickColorAtMouse()
+            return
+        }
         heldOverlay?.finishSelection()
+    }
+
+    private static let nudges: [Int: CGVector] = [
+        kVK_LeftArrow: CGVector(dx: -1, dy: 0), kVK_RightArrow: CGVector(dx: 1, dy: 0),
+        kVK_UpArrow: CGVector(dx: 0, dy: 1), kVK_DownArrow: CGVector(dx: 0, dy: -1),
+    ]
+    static let bigNudge: CGFloat = 10
+
+    private func colorPickerKeys() -> [HotKey] {
+        guard purpose == .color else { return [] }
+        return Self.nudges.keys.flatMap { code in
+            [UInt32(0), UInt32(shiftKey)].compactMap { modifiers in
+                HotKey(keyCode: UInt32(code), modifiers: modifiers) { [weak self] in
+                    self?.nudgeColorPicker(keyCode: code, shift: modifiers != 0)
+                }
+            }
+        }
+    }
+
+    func nudgeColorPicker(keyCode: Int, shift: Bool) {
+        guard purpose == .color, let step = Self.nudges[keyCode] else { return }
+        let screen = NSScreen.underMouse
+        let pixel = 1 / (screen?.backingScaleFactor ?? 2)
+        let distance = pixel * (shift ? Self.bigNudge : 1)
+        let mouse = NSEvent.mouseLocation
+        var target = CGPoint(x: mouse.x + step.dx * distance, y: mouse.y + step.dy * distance)
+        if let frame = screen?.frame {
+            target.x = min(max(target.x, frame.minX), frame.maxX - pixel)
+            target.y = min(max(target.y, frame.minY + pixel), frame.maxY)
+        }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        CGWarpMouseCursorPosition(CGPoint(x: target.x, y: primaryHeight - target.y))
+        CGAssociateMouseAndMouseCursorPosition(1)
+        overlays.first { $0.overlayView.screen == screen }?.overlayView.placeMouse(at: target)
     }
 
     func refresh() {
@@ -417,7 +458,9 @@ final class OverlayView: NSView {
         case kVK_Escape: session?.finish(.cancelled)
         case kVK_Space: session?.toggleMode()
         case kVK_Return, kVK_ANSI_KeypadEnter: session?.confirmHeldSelection()
-        default: super.keyDown(with: event)
+        default:
+            guard session?.purpose == .color else { return super.keyDown(with: event) }
+            session?.nudgeColorPicker(keyCode: Int(event.keyCode), shift: event.modifierFlags.contains(.shift))
         }
     }
 
@@ -542,10 +585,17 @@ final class OverlayView: NSView {
         revealLink = nil
     }
 
+    private var picksColor: Bool { session?.purpose == .color }
+
     override func mouseDown(with event: NSEvent) {
         guard magnifierResize == nil else { return }
         let point = location(of: event)
         mouse = point
+        if picksColor {
+            pressPoint = point
+            refreshDisplay()
+            return
+        }
         switch mode {
         case .window:
             if let window = hoveredWindow(at: point) { session?.finish(.window(window.id, screen)) }
@@ -578,6 +628,11 @@ final class OverlayView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if picksColor {
+            mouse = location(of: event)
+            refreshDisplay()
+            return
+        }
         guard mode == .area, dragStart != nil else { return }
         let point = location(of: event)
         mouse = point
@@ -607,6 +662,12 @@ final class OverlayView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if picksColor {
+            guard pressPoint != nil else { return }
+            pressPoint = nil
+            pickColor(at: location(of: event))
+            return
+        }
         CaptureTiming.start("shot")
         if mode == .area, pressPoint != nil, !dragBegan, picksHoveredWindow {
             let target = clickTarget
@@ -635,6 +696,28 @@ final class OverlayView: NSView {
             return
         }
         finishSelection()
+    }
+
+    func pickColorAtMouse() {
+        guard let mouse else { return }
+        pickColor(at: mouse)
+    }
+
+    private func pickColor(at point: CGPoint) {
+        let pick = { [weak self] in
+            guard let self else { return }
+            let pixel = CaptureGeometry.pixel(at: point, viewSize: bounds.size, imageSize: imageSize)
+            guard let captured, let color = PixelColor.read(from: captured.image, x: pixel.x, y: pixel.y) else {
+                session?.finish(.cancelled)
+                return
+            }
+            if session?.keepsPicking == true, let onColorPicked = session?.onColorPicked {
+                onColorPicked(color, screen)
+            } else {
+                session?.finish(.color(color, screen))
+            }
+        }
+        if captured == nil { pendingFinish = pick } else { pick() }
     }
 
     func finishSelection() {
@@ -711,7 +794,9 @@ final class OverlayView: NSView {
 
     func refreshDisplay(full: Bool = false) {
         let scene = scene
-        if scene.showsHighlight {
+        if picksColor {
+            dimView.update(hole: CGPath(rect: bounds, transform: nil), fade: nil, alpha: 1, ring: nil)
+        } else if scene.showsHighlight {
             dimView.update(hole: highlight.holePath, fade: highlight.alpha < 1 ? highlight.holePath : nil, alpha: highlight.alpha, ring: highlight.frame)
         } else {
             dimView.update(hole: scene.hole.map { CGPath(rect: $0, transform: nil) }, fade: nil, alpha: 1, ring: nil)

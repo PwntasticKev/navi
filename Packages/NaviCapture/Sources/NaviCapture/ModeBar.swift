@@ -56,6 +56,10 @@ private struct ModeBarView: View {
             BarDivider()
             item("Scrolling", "arrow.up.and.down.text.horizontal", tip: "Capture a long page as it scrolls (⌥⇧⌘4)", on: session?.purpose == .scroll) { session?.purpose = .scroll }
             item("Text", "text.viewfinder", tip: "Copy the text in an area (⌥⇧⌘T)", on: session?.purpose == .text) { session?.purpose = .text }
+            item("Color", "eyedropper", tip: "Copy the color under the pointer (⌥⇧⌘C)", on: session?.purpose == .color) {
+                session?.purpose = .color
+                session?.setMode(.area)
+            }
             if session?.canRecord == true {
                 item("Record", "record.circle", tip: "Record the screen (⌥⇧⌘5)", on: session?.purpose == .record) { session?.purpose = .record }
             }
@@ -87,6 +91,7 @@ private struct ModeBarView: View {
         case .record: ("Record", "record.circle.fill", .red)
         case .text: ("Copy Text", "doc.on.doc.fill", .accentColor)
         case .scroll: ("Start Scrolling", "arrow.up.and.down", .accentColor)
+        case .color: ("Copy Color", "eyedropper", .accentColor)
         }
         return BarActionButton(title, symbol: symbol, color: color, tip: "\(title) (Return)", action: action)
     }
