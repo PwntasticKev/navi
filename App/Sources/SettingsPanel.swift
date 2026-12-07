@@ -159,6 +159,13 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
 
     private func configure() {
         model.capture = captureToggles()
+        model.color = colorToggles()
+        model.colorChoices = colorChoices()
+        model.pickColorShortcut = { [app] in app.pickColorShortcut.display }
+        model.changePickColorShortcut = { [weak self, app] in
+            self?.close()
+            app.changePickColorShortcut()
+        }
         model.talkToType = talkToTypeToggles()
         model.talkToTypeChoices = talkToTypeChoices()
         model.vocabulary = app.dictation.vocabulary
@@ -200,6 +207,39 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
             .init(
                 id: "hideDesktopIcons", title: "Hide Desktop Icons",
                 get: { settings.hideDesktopIcons }, set: { settings.hideDesktopIcons = $0 }
+            ),
+        ]
+    }
+
+    private func colorChoices() -> [SettingsModel.Choice] {
+        let settings = app.capture.settings
+        return [
+            .init(
+                id: "colorFormat", title: "Copy As",
+                options: ColorFormat.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+                get: { settings.colorFormat.rawValue },
+                set: { settings.colorFormat = ColorFormat(rawValue: $0) ?? .standard }
+            ),
+            .init(
+                id: "pickSound", title: "Sound",
+                options: PickSound.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+                get: { settings.pickSound.rawValue },
+                set: {
+                    let sound = PickSound(rawValue: $0) ?? .standard
+                    settings.pickSound = sound
+                    CaptureFeature.preview(sound)
+                }
+            ),
+        ]
+    }
+
+    private func colorToggles() -> [SettingsModel.Toggle] {
+        let settings = app.capture.settings
+        return [
+            .init(
+                id: "keepsPickingColors", title: "Keep Picking",
+                detail: "Stays open for more clicks; Esc closes",
+                get: { settings.keepsPickingColors }, set: { settings.keepsPickingColors = $0 }
             ),
         ]
     }

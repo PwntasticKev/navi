@@ -47,6 +47,7 @@ final class NaviMenu: NSObject, NSMenuDelegate {
         })
         menu.addItem(item("Scrolling Capture", key: "4", [.command, .shift, .option]) { capture.captureScrolling() })
         menu.addItem(item("Capture Text", key: "t", [.command, .shift, .option]) { capture.captureText() })
+        menu.addItem(shortcutItem("Pick Color", app.pickColorShortcut) { capture.pickColor() })
         let timer = NSMenuItem(title: "Self-Timer", action: nil, keyEquivalent: "")
         timer.submenu = NSMenu()
         for seconds in [3, 5, 10] {
