@@ -536,7 +536,7 @@
     <h2>Layout</h2>
 <pre class="tree">windows/
   Navi.sln
-  App/                     tray icon, Navi menu, settings panel, hot keys, wiring
+  App/                     tray icon, Navi menu, settings window, hot keys, wiring
   Navi.Core/               Inbox, CaptureItem, history.json (same format as NaviCore)   net10.0
   Navi.Clipboard/          watcher, picker, paste                                       net10.0-windows
   Navi.Capture/            overlay, magnifier, cards, Annotate/, Extras/, Scroll/, Background/
@@ -1513,7 +1513,7 @@ const MAP = [
   ['App'],
   ['Menu bar icon and the Navi menu', 'NSStatusItem', 'Tray icon (<code>Shell_NotifyIcon</code>) with the same menu, opens upward', 'same'],
   ['Menu at the mouse', '⌥⇧⌘N', 'Ctrl+Alt+Shift+N', 'key'],
-  ['Settings panel', 'SettingsPanel, own switches', 'Same panel and switches, pops above the tray', 'same'],
+  ['Settings window', 'SettingsWindow: sidebar pages (Capture, Talk to Type, Vocabulary, History, Permissions, About)', 'SettingsWindow (WPF): the same sidebar pages, dark title bar; General holds Start with Windows; About has Check Now', 'same'],
   ['Permissions', 'Screen Recording, Accessibility, Mic, Camera', 'Only Mic and Camera (Windows privacy settings)', 'simple'],
   ['Updates', 'Sparkle, appcast.xml', 'Velopack, releases feed on GitHub', 'same'],
   ['Signing', 'Developer ID, notarized', 'Azure Trusted Signing (Authenticode)', 'same'],
