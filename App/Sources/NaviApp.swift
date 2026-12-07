@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenshotHotKeys: [HotKey] = []
     private var pasteLastHotKey: HotKey?
     private lazy var naviMenu = NaviMenu(app: self)
-    private lazy var settingsPanel = SettingsPanel(app: self)
+    private lazy var settingsWindow = SettingsWindowController(app: self)
     private lazy var shortcutRecorder = HistoryShortcutRecorder(
         apply: { [weak self] in self?.setHistoryShortcut($0) ?? .refused },
         onClose: { [weak self] in self?.resumeAfterRecorder() }
@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !dictation.hasChosen { askAboutTalkToType() }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            self?.settingsPanel.prepare()
+            self?.settingsWindow.prepare()
         }
         if !ClipboardFeature.hasAccessibility {
             ClipboardFeature.requestAccessibility()
@@ -220,8 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func showSettings(at anchor: CGPoint) {
-        settingsPanel.show(at: anchor)
+    func showSettings(page: SettingsPage? = nil) {
+        settingsWindow.show(page: page)
     }
 
     func changeHistoryShortcut() {
@@ -285,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "Use Navi for the screenshot keys?"
         alert.informativeText = """
             While Navi runs, ⇧⌘3, ⇧⌘4, and ⇧⌘5 take screenshots with Navi, and ⌃⇧⌘3 and ⌃⇧⌘4 also copy them. Navi turns off the macOS screenshot \
-            keys while it runs, and turns them back on when it quits. You can change this in the Navi menu.
+            keys while it runs, and turns them back on when it quits. You can change this in Settings.
             """
         alert.addButton(withTitle: "Use Navi")
         alert.addButton(withTitle: "Not Now")
