@@ -65,7 +65,7 @@ struct KeyComboTests {
     }
 }
 
-struct HistoryShortcutStoreTests {
+struct ShortcutStoreTests {
     private func withDefaults(_ body: (UserDefaults) -> Void) {
         let name = "NaviTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
@@ -75,32 +75,44 @@ struct HistoryShortcutStoreTests {
 
     @Test func missingValueLoadsTheDefault() {
         withDefaults { defaults in
-            #expect(HistoryShortcutStore(defaults: defaults).load() == .defaultHistory)
+            #expect(ShortcutStore.history(defaults: defaults).load() == .defaultHistory)
+            #expect(ShortcutStore.pickColor(defaults: defaults).load() == .defaultPickColor)
         }
     }
 
     @Test func savedComboRoundTrips() {
         withDefaults { defaults in
             let combo = KeyCombo(keyCode: UInt32(kVK_ANSI_J), modifiers: UInt32(controlKey | cmdKey))
-            HistoryShortcutStore(defaults: defaults).save(combo)
-            #expect(HistoryShortcutStore(defaults: defaults).load() == combo)
+            ShortcutStore.history(defaults: defaults).store(combo)
+            #expect(ShortcutStore.history(defaults: defaults).load() == combo)
+            #expect(ShortcutStore.pickColor(defaults: defaults).load() == .defaultPickColor)
+        }
+    }
+
+    @Test func storingTheDefaultForgetsTheSavedCombo() {
+        withDefaults { defaults in
+            let store = ShortcutStore.pickColor(defaults: defaults)
+            store.store(KeyCombo(keyCode: UInt32(kVK_ANSI_J), modifiers: UInt32(cmdKey)))
+            store.store(.defaultPickColor)
+            #expect(store.load() == .defaultPickColor)
+            #expect(defaults.object(forKey: ShortcutStore.pickColorKey) == nil)
         }
     }
 
     @Test func corruptValueLoadsTheDefault() {
         withDefaults { defaults in
-            defaults.set(Data("not json".utf8), forKey: HistoryShortcutStore.key)
-            #expect(HistoryShortcutStore(defaults: defaults).load() == .defaultHistory)
+            defaults.set(Data("not json".utf8), forKey: ShortcutStore.historyKey)
+            #expect(ShortcutStore.history(defaults: defaults).load() == .defaultHistory)
         }
     }
 
     @Test func resetForgetsTheSavedCombo() {
         withDefaults { defaults in
-            let store = HistoryShortcutStore(defaults: defaults)
-            store.save(KeyCombo(keyCode: UInt32(kVK_ANSI_J), modifiers: UInt32(cmdKey)))
+            let store = ShortcutStore.history(defaults: defaults)
+            store.store(KeyCombo(keyCode: UInt32(kVK_ANSI_J), modifiers: UInt32(cmdKey)))
             store.reset()
             #expect(store.load() == .defaultHistory)
-            #expect(defaults.object(forKey: HistoryShortcutStore.key) == nil)
+            #expect(defaults.object(forKey: ShortcutStore.historyKey) == nil)
         }
     }
 }

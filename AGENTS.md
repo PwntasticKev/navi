@@ -249,8 +249,18 @@ video editor.
   and cancel. Both bars are built from `NaviCore`'s `BarStyle` (`BarItem`,
   `BarActionButton`, `BarCancelButton`, `barChrome()`, `BarHostingView`) and
   `HoverTip`.
-- Other hotkeys: `⌥⇧⌘4` scrolling capture, `⌥⇧⌘T` capture text, `⌥⇧⌘5` record
+- Other hotkeys: `⌥⇧⌘4` scrolling capture, `⌥⇧⌘T` capture text, `⌥⇧⌘C` pick color (changeable), `⌥⇧⌘5` record
   (press again to stop), `⌥⇧V` paste last dictation.
+- Pick Color (its own shortcut, `⌥⇧⌘C` by default, changed in Settings > Color; the
+  menu; or Color in the `⇧⌘5` bar) is ready to pick at once: the selection overlay
+  with no dim and only the magnifier. A click (or Return) copies the pixel under the
+  cursor as "Copy As" in Settings (`CaptureSettings.colorFormat`, default `#RRGGBB`;
+  also plain hex, RGB, HSL, OKLCH; `Extras/ColorFormat.swift`), adds it to the history,
+  plays the pick sound, and shows a "Copied" toast with a swatch. Sounds (`Extras/PickSound.swift`)
+  are made in code, no audio files: Slurp (default), Sip, Gulp, Drip, or Off; picking one in
+  Settings plays it. "Keep Picking" (off by default) leaves the tool up after each click
+  until Esc. Arrows move the cursor one pixel (Shift: 10). The pixel comes from the frozen
+  screen, so hover effects stay put. The toast sits above the overlay.
 - Shots leave out Navi's overlays, cards, pins, and pills (window layer above 0)
   but keep Navi's normal windows, such as the markup editor.
 - The selection overlay is a non-activating panel: it takes Esc, Space, and the

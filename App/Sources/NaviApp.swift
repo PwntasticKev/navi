@@ -29,16 +29,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
     #endif
     lazy var dictation = DictationFeature(inbox: inbox)
-    private let historyStore = HistoryShortcutStore(defaults: .standard)
+    private let historyStore = ShortcutStore.history(defaults: .standard)
     private(set) lazy var historyShortcut: KeyCombo = historyStore.load()
     private var historyHotKey: HotKey?
+    private let pickColorStore = ShortcutStore.pickColor(defaults: .standard)
+    private(set) lazy var pickColorShortcut: KeyCombo = pickColorStore.load()
+    private var pickColorHotKey: HotKey?
     private var menuHotKey: HotKey?
     private var extraHotKeys: [HotKey] = []
     private var screenshotHotKeys: [HotKey] = []
     private var pasteLastHotKey: HotKey?
     private lazy var naviMenu = NaviMenu(app: self)
     private lazy var settingsPanel = SettingsPanel(app: self)
+    private lazy var pickColorRecorder = HistoryShortcutRecorder(
+        title: "Pick Color shortcut", defaultCombo: .defaultPickColor,
+        apply: { [weak self] in self?.setPickColorShortcut($0) ?? .refused },
+        onClose: { [weak self] in self?.resumeAfterRecorder() }
+    )
     private lazy var shortcutRecorder = HistoryShortcutRecorder(
+        title: "History shortcut", defaultCombo: .defaultHistory,
         apply: { [weak self] in self?.setHistoryShortcut($0) ?? .refused },
         onClose: { [weak self] in self?.resumeAfterRecorder() }
     )
@@ -134,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func setTalkKey(_ trigger: DictationTrigger) -> TalkKeyChange {
         if let combo = trigger.shortcut {
-            let reserved = NaviHotKeys.reserved.merging(["History": historyShortcut]) { first, _ in first }
+            let reserved = reservedShortcuts(except: "Talk to Type")
             if let error = combo.validate(reserved: reserved, allowsBareFunctionKeys: true) { return .invalid(error) }
             guard let probe = register("Talk to Type", combo, action: {}) else { return .refused }
             probe.unregister()
@@ -178,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func registerHotKeys() {
         unregisterHotKeys()
         historyHotKey = makeHistoryHotKey(historyShortcut)
+        pickColorHotKey = makePickColorHotKey(pickColorShortcut)
         menuHotKey = register("Navi Menu", NaviHotKeys.menu) { [weak self] in self?.naviMenu.popUpAtMouse() }
         extraHotKeys = [
             register("Capture Text", NaviHotKeys.captureText) { [weak self] in self?.capture.captureText() },
@@ -197,6 +207,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func unregisterHotKeys() {
         historyHotKey?.unregister()
+        pickColorHotKey?.unregister()
+        pickColorHotKey = nil
         menuHotKey?.unregister()
         for hotKey in extraHotKeys + screenshotHotKeys { hotKey.unregister() }
         pasteLastHotKey?.unregister()
@@ -229,10 +241,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcutRecorder.show(current: historyShortcut)
     }
 
-    func setHistoryShortcut(_ combo: KeyCombo) -> HistoryShortcutChange {
+    func changePickColorShortcut() {
+        suspendForRecorder()
+        pickColorRecorder.show(current: pickColorShortcut)
+    }
+
+    func reservedShortcuts(except name: String) -> [String: KeyCombo] {
         var reserved = NaviHotKeys.reserved
+        reserved["History"] = historyShortcut
+        reserved["Pick Color"] = pickColorShortcut
         if let talkKey = dictation.trigger.shortcut { reserved["Talk to Type"] = talkKey }
-        if let error = combo.validate(reserved: reserved) { return .invalid(error) }
+        reserved[name] = nil
+        return reserved
+    }
+
+    func setPickColorShortcut(_ combo: KeyCombo) -> HistoryShortcutChange {
+        if let error = combo.validate(reserved: reservedShortcuts(except: "Pick Color")) { return .invalid(error) }
+        let wasRegistered = pickColorHotKey != nil
+        pickColorHotKey?.unregister()
+        pickColorHotKey = nil
+        guard let hotKey = makePickColorHotKey(combo) else {
+            if wasRegistered { pickColorHotKey = makePickColorHotKey(pickColorShortcut) }
+            return .refused
+        }
+        if wasRegistered { pickColorHotKey = hotKey } else { hotKey.unregister() }
+        pickColorShortcut = combo
+        pickColorStore.store(combo)
+        return .applied
+    }
+
+    private func makePickColorHotKey(_ combo: KeyCombo) -> HotKey? {
+        register("Pick Color", combo) { [weak self] in self?.capture.pickColor() }
+    }
+
+    func setHistoryShortcut(_ combo: KeyCombo) -> HistoryShortcutChange {
+        if let error = combo.validate(reserved: reservedShortcuts(except: "History")) { return .invalid(error) }
         let wasRegistered = historyHotKey != nil
         historyHotKey?.unregister()
         historyHotKey = nil
@@ -242,11 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if wasRegistered { historyHotKey = hotKey } else { hotKey.unregister() }
         historyShortcut = combo
-        if combo == .defaultHistory {
-            historyStore.reset()
-        } else {
-            historyStore.save(combo)
-        }
+        historyStore.store(combo)
         return .applied
     }
 

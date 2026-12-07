@@ -35,6 +35,10 @@ final class SettingsModel {
     }
 
     var capture: [Toggle] = []
+    var color: [Toggle] = []
+    var colorChoices: [Choice] = []
+    var pickColorShortcut: @MainActor () -> String = { "" }
+    var changePickColorShortcut: @MainActor () -> Void = {}
     var talkToType: [Toggle] = []
     var talkToTypeChoices: [Choice] = []
     var vocabulary: VocabularyStore?
@@ -101,6 +105,12 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             section("Capture") { toggles(model.capture) }
             separator
+            section("Color") {
+                pickColorRow
+                choices(model.colorChoices)
+                toggles(model.color)
+            }
+            separator
             section("Talk to Type") {
                 talkKeyRow
                 toggles(model.talkToType)
@@ -151,6 +161,20 @@ struct SettingsView: View {
         ForEach(choices) { choice in
             ChoiceRow(choice: choice, selection: model.binding(choice), isEnabled: model.isEnabled(choice))
         }
+    }
+
+    private var pickColorRow: some View {
+        MenuRow {
+            Text("Pick Color")
+            Spacer()
+            KeyHint(text: currentPickColorShortcut)
+            Button("Change…", action: model.changePickColorShortcut).controlSize(.mini)
+        }
+    }
+
+    private var currentPickColorShortcut: String {
+        _ = model.revision
+        return model.pickColorShortcut()
     }
 
     private var talkKeyRow: some View {
