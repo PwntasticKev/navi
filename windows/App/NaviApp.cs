@@ -31,6 +31,7 @@ public sealed class NaviApp : IDisposable
     private CornerCards? cards;
     private ClipboardWatcher? clipboard;
     private PinBoard? pins;
+    private Dictation? dictation;
     private IntPtr areaReturnTo;
     private bool pickingForRecording;
     private bool pickingForText;
@@ -69,6 +70,9 @@ public sealed class NaviApp : IDisposable
         hotKeys.Pressed += (_, action) => OnHotKey(action);
         keyboardHook = new KeyboardHook(application.Dispatcher);
         keyboardHook.Pressed += (_, action) => OnHotKey(action);
+        dictation = new Dictation(inbox, () => clipboard?.Handle ?? IntPtr.Zero, () => settings.Current, on => { if (keyboardHook is not null) keyboardHook.CaptureEscape = on; });
+        keyboardHook.TalkKey += (_, down) => dictation.KeyChanged(down);
+        keyboardHook.Escape += (_, _) => dictation.Cancel();
         overlay = new AreaOverlay();
         overlay.Selected += (_, rect) => OnAreaSelected(rect);
         overlay.Cancelled += (_, _) => OnAreaCancelled();
@@ -80,6 +84,7 @@ public sealed class NaviApp : IDisposable
         ScreenGrabber.Warm();
         ThreadPool.QueueUserWorkItem(_ => MediaWriter.Warm());
         RecordSelfTest();
+        SpeechSelfTest();
         ThreadPool.QueueUserWorkItem(_ => WindowList.Prefetch(WindowList.TopToBottom(ScreenCapture.VirtualScreen)));
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
         RegisterHotKeys();
@@ -115,6 +120,7 @@ public sealed class NaviApp : IDisposable
         pins?.CloseAll();
         cards?.CloseAll();
         OnAreaCancelled();
+        dictation?.Dispose();
         keyboardHook?.Dispose();
         picker?.Close();
         clipboard?.Dispose();
@@ -137,6 +143,9 @@ public sealed class NaviApp : IDisposable
         var plan = HotKeyPlan.For(settings.Current, BuiltKeys);
         foreach (var key in plan.Where(k => k.Route == KeyRoute.HotKey)) hotKeys.Register(key.Action, key.Shortcut);
         keyboardHook.Set(plan.Where(k => k.Route == KeyRoute.Hook).Select(k => (k.Action, k.Shortcut)));
+        var talk = settings.Current;
+        keyboardHook.SetTalkKey(talk.TalkToType ? (talk.TalkKey == TalkKey.RightAlt ? 0xA5u : 0xA3u) : 0u);
+        if (talk.TalkToType) dictation?.Prepare();
     }
 
     private void OnHotKey(NaviAction action)
@@ -266,6 +275,27 @@ public sealed class NaviApp : IDisposable
         area = null;
         dim.Dispose();
         frozen.Dispose();
+    }
+
+    [System.Diagnostics.Conditional("NAVI_DEV")]
+    private static void SpeechSelfTest()
+    {
+        var wav = Environment.GetEnvironmentVariable("NAVI_SPEECH_SELFTEST");
+        if (string.IsNullOrEmpty(wav)) return;
+        _ = Task.Run(() =>
+        {
+            var load = Timing.Now;
+            using var transcriber = Transcriber.Load();
+            Timing.Log("speech → model loaded", load);
+            if (transcriber is null) return;
+            var bytes = File.ReadAllBytes(wav);
+            var samples = new float[(bytes.Length - 44) / 2];
+            for (var i = 0; i < samples.Length; i++) samples[i] = BitConverter.ToInt16(bytes, 44 + (i * 2)) / 32768f;
+            var run = Timing.Now;
+            var text = transcriber.Transcribe(samples);
+            Timing.Log("speech → transcribed", run);
+            ErrorLog.Write($"SPEECH \"{text}\" -> \"{DictationText.Clean(text)}\" ({samples.Length / 16000.0:F1} s of audio)");
+        });
     }
 
     [System.Diagnostics.Conditional("NAVI_DEV")]

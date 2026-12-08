@@ -17,6 +17,9 @@ public sealed class KeyboardHook : IDisposable
     private readonly ManualResetEventSlim ready = new();
     private volatile List<(NaviAction Action, KeyModifiers Modifiers, uint VirtualKey)> keys = [];
     private uint threadId;
+    private volatile uint talkKey;
+    private volatile bool captureEscape;
+    private bool talkHeld;
     private IntPtr handle;
 
     public KeyboardHook(Dispatcher dispatcher)
@@ -30,6 +33,22 @@ public sealed class KeyboardHook : IDisposable
     public event EventHandler<NaviAction>? Pressed;
 
     public static long LastPressedAt { get; private set; }
+
+    public event EventHandler<bool>? TalkKey;
+
+    public event EventHandler? Escape;
+
+    public bool CaptureEscape
+    {
+        get => captureEscape;
+        set => captureEscape = value;
+    }
+
+    public void SetTalkKey(uint virtualKey)
+    {
+        talkKey = virtualKey;
+        Native.PostThreadMessage(threadId, WmApply, IntPtr.Zero, IntPtr.Zero);
+    }
 
     public void Set(IEnumerable<(NaviAction Action, Shortcut Shortcut)> shortcuts)
     {
@@ -67,7 +86,7 @@ public sealed class KeyboardHook : IDisposable
     private void Apply()
     {
         swallowed.Clear();
-        if (keys.Count == 0) Uninstall();
+        if (keys.Count == 0 && talkKey == 0) Uninstall();
         else Install();
     }
 
@@ -124,6 +143,25 @@ public sealed class KeyboardHook : IDisposable
         var up = message is Native.WmKeyUp or Native.WmSysKeyUp;
         if (!down && !up) return false;
         var vk = info.VirtualKey;
+        if (talkKey != 0 && vk == talkKey)
+        {
+            if (down && !talkHeld)
+            {
+                talkHeld = true;
+                dispatcher.BeginInvoke(DispatcherPriority.Send, () => TalkKey?.Invoke(this, true));
+            }
+            else if (up)
+            {
+                talkHeld = false;
+                dispatcher.BeginInvoke(DispatcherPriority.Send, () => TalkKey?.Invoke(this, false));
+            }
+            return true;
+        }
+        if (CaptureEscape && vk == 0x1B)
+        {
+            if (down) dispatcher.BeginInvoke(DispatcherPriority.Send, () => Escape?.Invoke(this, EventArgs.Empty));
+            return true;
+        }
         if (up && swallowed.Remove(vk)) return true;
         var current = keys;
         if (current.Count == 0) return false;

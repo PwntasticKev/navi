@@ -54,7 +54,6 @@ public sealed class AreaOverlay : Forms.Form
         FormBorderStyle = Forms.FormBorderStyle.None;
         StartPosition = Forms.FormStartPosition.Manual;
         ShowInTaskbar = false;
-        TopMost = true;
         KeyPreview = true;
         Cursor = Forms.Cursors.Cross;
         Text = "Navi Capture";
@@ -134,6 +133,16 @@ public sealed class AreaOverlay : Forms.Form
         if (!Active) return;
         End();
         Cancelled?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected override Forms.CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            parameters.ExStyle |= 0x00000008 | 0x00000080;
+            return parameters;
+        }
     }
 
     protected override void WndProc(ref Forms.Message m)

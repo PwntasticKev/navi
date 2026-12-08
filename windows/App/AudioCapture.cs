@@ -75,6 +75,17 @@ public sealed unsafe partial class AudioCapture : IDisposable
         }
     }
 
+    public int Drain(List<float> into)
+    {
+        ArgumentNullException.ThrowIfNull(into);
+        lock (gate)
+        {
+            var count = samples.Count;
+            while (samples.Count > 0) into.Add(samples.Dequeue());
+            return count;
+        }
+    }
+
     public void Dispose()
     {
         stopping = true;

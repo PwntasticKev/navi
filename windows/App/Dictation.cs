@@ -1,0 +1,301 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using Navi.Core;
+using Forms = System.Windows.Forms;
+
+namespace Navi.App;
+
+public sealed class Dictation : IDisposable
+{
+    private const int TapMs = 250;
+    private const int TailMs = 200;
+
+    private readonly Inbox inbox;
+    private readonly Func<IntPtr> clipboardOwner;
+    private readonly Func<NaviSettings> settings;
+    private readonly Action<bool> captureEscape;
+    private readonly DispatcherTimer pump = new() { Interval = TimeSpan.FromMilliseconds(30) };
+    private readonly List<float> audio = [];
+    private Transcriber? transcriber;
+    private Task? loading;
+    private AudioCapture? mic;
+    private DictationPill? pill;
+    private IntPtr target;
+    private long pressedAt;
+    private bool locked;
+    private int generation;
+
+    public Dictation(Inbox inbox, Func<IntPtr> clipboardOwner, Func<NaviSettings> settings, Action<bool> captureEscape)
+    {
+        this.inbox = inbox ?? throw new ArgumentNullException(nameof(inbox));
+        this.clipboardOwner = clipboardOwner ?? throw new ArgumentNullException(nameof(clipboardOwner));
+        this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        this.captureEscape = captureEscape ?? throw new ArgumentNullException(nameof(captureEscape));
+        pump.Tick += (_, _) => Pump();
+    }
+
+    public bool Listening => mic is not null;
+
+    public void Prepare()
+    {
+        if (transcriber is not null || loading is { IsCompleted: false }) return;
+        loading = Task.Run(async () =>
+        {
+            if (!await SpeechModel.EnsureAsync(null, CancellationToken.None).ConfigureAwait(false)) return;
+            var started = Timing.Now;
+            var made = Transcriber.Load();
+            Timing.Log("speech → model loaded", started);
+            transcriber = made;
+        });
+    }
+
+    public void KeyChanged(bool down)
+    {
+        if (down)
+        {
+            if (Listening)
+            {
+                if (locked) Finish();
+                return;
+            }
+            Start();
+            return;
+        }
+        if (!Listening || locked) return;
+        var held = System.Diagnostics.Stopwatch.GetElapsedTime(pressedAt).TotalMilliseconds;
+        if (held < TapMs)
+        {
+            if (settings().TapToStartAndStop)
+            {
+                locked = true;
+                pill?.ShowLocked();
+                return;
+            }
+            Cancel();
+            return;
+        }
+        Finish();
+    }
+
+    public void Cancel()
+    {
+        if (!Listening) return;
+        generation++;
+        StopMic();
+        pill?.Hide();
+    }
+
+    public void Dispose()
+    {
+        StopMic();
+        pill?.Close();
+        transcriber?.Dispose();
+    }
+
+    private void Start()
+    {
+        target = Native.ForegroundWindow();
+        pressedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        locked = false;
+        audio.Clear();
+        AudioCapture.EnsureCom();
+        mic = AudioCapture.TryStart(loopback: false);
+        if (mic is null)
+        {
+            Toast.Show("No microphone", Forms.Cursor.Position);
+            return;
+        }
+        captureEscape(true);
+        pill ??= new DictationPill();
+        pill.ShowListening(Forms.Cursor.Position);
+        pump.Start();
+        Prepare();
+    }
+
+    private void Pump()
+    {
+        if (mic is null) return;
+        var before = audio.Count;
+        mic.Drain(audio);
+        if (audio.Count > before) pill?.SetLevel(DictationText.Level(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(audio)[before..]));
+    }
+
+    private void StopMic()
+    {
+        pump.Stop();
+        mic?.Drain(audio);
+        mic?.Dispose();
+        mic = null;
+        captureEscape(false);
+    }
+
+    private async void Finish()
+    {
+        var mine = ++generation;
+        pill?.ShowThinking();
+        await Task.Delay(TailMs).ConfigureAwait(true);
+        if (mine != generation) return;
+        StopMic();
+        var samples = TestAudio() ?? DictationText.ToMono16k(audio.ToArray());
+        if (samples.Length < 16000 / 5)
+        {
+            pill?.Hide();
+            return;
+        }
+        if (loading is { } load) await load.ConfigureAwait(true);
+        if (transcriber is null)
+        {
+            pill?.Hide();
+            Toast.Show(SpeechModel.Ready ? "Speech is not ready yet" : "Downloading the speech model (650 MB)…", Forms.Cursor.Position);
+            Prepare();
+            return;
+        }
+        var started = Timing.Now;
+        string raw;
+        try
+        {
+            raw = await Task.Run(() => transcriber.Transcribe(samples)).ConfigureAwait(true);
+        }
+#pragma warning disable CA1031
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            ErrorLog.Write(error);
+            pill?.Hide();
+            Toast.Show("Could not turn that into text", Forms.Cursor.Position);
+            return;
+        }
+        Timing.Log("dictation → text", started);
+        pill?.Hide();
+        if (mine != generation) return;
+        var text = DictationText.Clean(raw);
+        if (text.Length == 0) return;
+        inbox.AddText(text, CaptureKind.Dictation, "Navi Dictation");
+        await Type(text).ConfigureAwait(true);
+    }
+
+    private static float[]? TestAudio()
+    {
+#if NAVI_DEV
+        var wav = Environment.GetEnvironmentVariable("NAVI_DICTATION_WAV");
+        if (string.IsNullOrEmpty(wav) || !System.IO.File.Exists(wav)) return null;
+        var bytes = System.IO.File.ReadAllBytes(wav);
+        var samples = new float[(bytes.Length - 44) / 2];
+        for (var i = 0; i < samples.Length; i++) samples[i] = BitConverter.ToInt16(bytes, 44 + (i * 2)) / 32768f;
+        return samples;
+#else
+        return null;
+#endif
+    }
+
+    private async Task Type(string text)
+    {
+        var previous = ClipboardSnapshot.Take(clipboardOwner());
+        ClipboardShot.SetText(clipboardOwner(), text);
+        if (target != IntPtr.Zero) Native.BringToFront(target);
+        await Task.Delay(40).ConfigureAwait(true);
+        Native.SendPaste();
+        await Task.Delay(600).ConfigureAwait(true);
+        previous?.Restore(clipboardOwner());
+    }
+}
+
+public sealed class DictationPill : Window
+{
+    private const int Bars = 18;
+    private readonly List<Border> bars = [];
+    private readonly TextBlock label = new() { Foreground = NaviTheme.Dim, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly Random wobble = new();
+    private System.Drawing.Point near;
+
+    public DictationPill()
+    {
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        Topmost = true;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        ResizeMode = ResizeMode.NoResize;
+        SizeToContent = SizeToContent.WidthAndHeight;
+        Left = -10000;
+        Top = -10000;
+        Title = "Navi Pill";
+        FontFamily = NaviTheme.Font;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        for (var i = 0; i < Bars; i++)
+        {
+            var bar = new Border { Width = 3, Height = 3, CornerRadius = new CornerRadius(1.5), Background = Brushes.White, Margin = new Thickness(1.5, 0, 1.5, 0), VerticalAlignment = VerticalAlignment.Center };
+            bars.Add(bar);
+            row.Children.Add(bar);
+        }
+        row.Children.Add(label);
+        Content = new Border
+        {
+            Width = 160,
+            Height = 34,
+            Margin = new Thickness(12),
+            CornerRadius = new CornerRadius(17),
+            Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x11, 0x11, 0x14)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Child = row,
+        };
+        SourceInitialized += (_, _) =>
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            Native.SetWindowLong(handle, -20, Native.GetWindowLong(handle, -20) | 0x20 | 0x80 | 0x08000000);
+            Native.HideFromCapture(handle);
+        };
+        ContentRendered += (_, _) => Place();
+    }
+
+    public void ShowListening(System.Drawing.Point at)
+    {
+        near = at;
+        label.Text = "";
+        foreach (var bar in bars)
+        {
+            bar.BeginAnimation(OpacityProperty, null);
+            bar.Opacity = 1;
+            bar.Height = 3;
+        }
+        if (!IsVisible) Show();
+        else Place();
+    }
+
+    public void ShowLocked() => label.Text = "Locked";
+
+    public void SetLevel(float level)
+    {
+        for (var i = 0; i < bars.Count; i++)
+        {
+            var center = 1 - (Math.Abs(i - ((bars.Count - 1) / 2.0)) / bars.Count);
+            bars[i].Height = 3 + (level * 18 * center * (0.6 + (wobble.NextDouble() * 0.4)));
+        }
+    }
+
+    public void ShowThinking()
+    {
+        for (var i = 0; i < bars.Count; i++)
+        {
+            bars[i].Height = 3;
+            var shimmer = new DoubleAnimation(1, 0.25, TimeSpan.FromMilliseconds(500)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, BeginTime = TimeSpan.FromMilliseconds(i * 40) };
+            bars[i].BeginAnimation(OpacityProperty, shimmer);
+        }
+    }
+
+    private void Place()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var width = (int)(ActualWidth * dpi.DpiScaleX);
+        var height = (int)(ActualHeight * dpi.DpiScaleY);
+        var area = Forms.Screen.FromPoint(near).WorkingArea;
+        Native.MoveWindow(handle, area.Left + ((area.Width - width) / 2), area.Bottom - height - (int)(16 * dpi.DpiScaleY));
+    }
+}
