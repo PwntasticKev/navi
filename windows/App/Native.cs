@@ -311,4 +311,20 @@ internal static partial class Native
 
     [LibraryImport("user32.dll")]
     public static partial uint GetClipboardSequenceNumber();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsWindowVisible(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial IntPtr MonitorFromPoint(long point, uint flags);
+
+    [LibraryImport("shcore.dll")]
+    private static partial int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+
+    public static uint DpiAt(int x, int y)
+    {
+        var monitor = MonitorFromPoint(((long)y << 32) | (uint)x, 2);
+        return GetDpiForMonitor(monitor, 0, out var dpi, out _) >= 0 && dpi > 0 ? dpi : 96;
+    }
 }

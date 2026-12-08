@@ -17,6 +17,8 @@
     <DefineConstants>$(DefineConstants);NAVI_DEV</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' != 'Debug'">
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TieredPGO>true</TieredPGO>
     <AssemblyName>Navi</AssemblyName>
   </PropertyGroup>
   <ItemGroup>

@@ -53,6 +53,7 @@ public sealed class NaviApp : IDisposable
         cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer });
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => cards?.Warm());
         ScreenGrabber.Warm();
+        ThreadPool.QueueUserWorkItem(_ => WindowList.Prefetch(WindowList.TopToBottom(ScreenCapture.VirtualScreen)));
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
         RegisterHotKeys();
         StartupRegistration.Apply(settings.Current.StartWithWindows);
@@ -122,8 +123,11 @@ public sealed class NaviApp : IDisposable
         Timing.Log("select → frozen", started);
         var dim = frozen.Dimmed(AreaOverlay.DimKeep);
         Timing.Log("select → dimmed", started);
+        var windows = WindowList.TopToBottom(screen);
+        WindowList.Prefetch(windows);
+        Timing.Log("select → windows", started);
         area = (frozen, dim, screen);
-        overlay.Begin(frozen, dim, screen, started);
+        overlay.Begin(frozen, dim, screen, windows, started);
     }
 
     private void OnAreaSelected(PixelRect rect)
