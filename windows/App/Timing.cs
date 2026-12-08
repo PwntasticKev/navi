@@ -15,12 +15,13 @@ public static class Timing
 
     public static long Now => Stopwatch.GetTimestamp();
 
-    public static void Log(string step, long since)
+    public static void LogMilliseconds(string step, double ms)
     {
-        var ms = Stopwatch.GetElapsedTime(since).TotalMilliseconds;
         Pending.Enqueue(string.Create(CultureInfo.InvariantCulture, $"{DateTimeOffset.Now:O} {step}: {ms:F1} ms"));
         if (Interlocked.Exchange(ref flushing, 1) == 0) ThreadPool.UnsafeQueueUserWorkItem(_ => Flush(), null);
     }
+
+    public static void Log(string step, long since) => LogMilliseconds(step, Stopwatch.GetElapsedTime(since).TotalMilliseconds);
 
     private static void Flush()
     {

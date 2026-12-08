@@ -83,6 +83,7 @@ public sealed class NaviApp : IDisposable
         StartupRegistration.Apply(settings.Current.StartWithWindows);
         settings.Changed += OnSettingsChanged;
         updater.Start();
+        using (var self = System.Diagnostics.Process.GetCurrentProcess()) Timing.LogMilliseconds("launch → ready", (DateTime.Now - self.StartTime).TotalMilliseconds);
     }
 
     public void Dispose()
