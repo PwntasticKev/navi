@@ -339,4 +339,13 @@ internal static partial class Native
         keybd_event(0x56, 0, KeyEventKeyUp, 0);
         if (!ctrlHeld) keybd_event(VkControl, 0, KeyEventKeyUp, 0);
     }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
+
+    public static void HideFromCapture(IntPtr hWnd)
+    {
+        if (!SetWindowDisplayAffinity(hWnd, 0x11)) ErrorLog.Write($"Could not hide a window from capture (error {Marshal.GetLastPInvokeError()})");
+    }
 }

@@ -176,6 +176,7 @@ public sealed class CornerCard : Window
             var handle = new WindowInteropHelper(this).Handle;
             Native.SetWindowLong(handle, GwlExStyle, Native.GetWindowLong(handle, GwlExStyle) | ExNoActivate | ExToolWindow);
             HwndSource.FromHwnd(handle)?.AddHook(NoActivate);
+            Native.HideFromCapture(handle);
         };
     }
 

@@ -122,6 +122,7 @@ public sealed class HistoryPicker : Window
         PreviewKeyDown += OnKey;
         Deactivated += (_, _) => Dispatcher.BeginInvoke(new Action(OnDeactivated));
         ContentRendered += (_, _) => Place();
+        SourceInitialized += (_, _) => Native.HideFromCapture(new WindowInteropHelper(this).Handle);
         BuildChips();
         Refresh();
     }
