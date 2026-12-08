@@ -12,7 +12,7 @@ public sealed class NaviApp : IDisposable
         [MenuCommand.AllInOne, MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.CaptureText, MenuCommand.SelfTimer, MenuCommand.Timer3, MenuCommand.Timer5, MenuCommand.Timer10, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
 
     private static readonly HashSet<NaviAction> BuiltKeys =
-        [NaviAction.AllInOne, NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.CaptureText, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
+        [NaviAction.AllInOne, NaviAction.PickColor, NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.CaptureText, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
 
     private static readonly TimeSpan MenuFade = TimeSpan.FromMilliseconds(150);
 
@@ -69,6 +69,7 @@ public sealed class NaviApp : IDisposable
         overlay = new AreaOverlay();
         overlay.Selected += (_, rect) => OnAreaSelected(rect);
         overlay.Cancelled += (_, _) => OnAreaCancelled();
+        overlay.ColorPicked += (_, color) => OnColorPicked(color);
         cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer, Pin = PinCard, CopyText = card => _ = CopyCardText(card) });
         pins = new PinBoard(png => { if (hotKeys is not null) ClipboardShot.FromPng(png).Set(hotKeys.Handle); });
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => cards?.Warm());
@@ -153,6 +154,10 @@ public sealed class NaviApp : IDisposable
                 open?.CloseAll();
                 CaptureAllInOne();
                 break;
+            case NaviAction.PickColor:
+                open?.CloseAll();
+                CaptureArea(forColor: true);
+                break;
             case NaviAction.CaptureText:
                 open?.CloseAll();
                 CaptureArea(forText: true);
@@ -170,7 +175,7 @@ public sealed class NaviApp : IDisposable
         }
     }
 
-    private void CaptureArea(bool forRecording = false, int timer = 0, bool forText = false)
+    private void CaptureArea(bool forRecording = false, int timer = 0, bool forText = false, bool forColor = false)
     {
         if (overlay is null || overlay.Active) return;
         pickingForRecording = forRecording;
@@ -181,13 +186,13 @@ public sealed class NaviApp : IDisposable
         var screen = ScreenCapture.VirtualScreen;
         var frozen = DesktopIcons.WhileHidden(settings.Current.HideDesktopIcons, fresh => Frame.Grab(screen, fresh));
         Timing.Log("select → frozen", started);
-        var dim = frozen.Dimmed(AreaOverlay.DimKeep);
+        var dim = frozen.Dimmed(forColor ? 256 : AreaOverlay.DimKeep);
         Timing.Log("select → dimmed", started);
-        IReadOnlyList<OnScreenWindow> windows = forText ? [] : WindowList.TopToBottom(screen);
+        IReadOnlyList<OnScreenWindow> windows = forText || forColor ? [] : WindowList.TopToBottom(screen);
         WindowList.Prefetch(windows);
         Timing.Log("select → windows", started);
         area = (frozen, dim, screen);
-        overlay.Begin(frozen, dim, screen, windows, started);
+        overlay.Begin(frozen, dim, screen, windows, started, forColor);
     }
 
     private void OnAreaSelected(PixelRect rect)
@@ -219,6 +224,16 @@ public sealed class NaviApp : IDisposable
             return;
         }
         _ = KeepAsync(frozen, rect, ScreenCapture.DisplayOf(onScreen), Timing.Now, "shot");
+    }
+
+    private void OnColorPicked(System.Drawing.Color color)
+    {
+        var near = Forms.Cursor.Position;
+        OnAreaCancelled();
+        var hex = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+        if (clipboard is not null) ClipboardShot.SetText(clipboard.Handle, hex);
+        inbox.AddText(hex, CaptureKind.Text, "Navi Color");
+        Toast.Show($"Copied {hex}", near, System.Windows.Media.Color.FromRgb(color.R, color.G, color.B));
     }
 
     private void OnAreaCancelled()

@@ -68,6 +68,11 @@ public sealed class AreaOverlay : Forms.Form
 
     public event EventHandler? Cancelled;
 
+    public event EventHandler<Color>? ColorPicked;
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool ColorMode { get; private set; }
+
     public bool Active => frozen is not null;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -92,8 +97,9 @@ public sealed class AreaOverlay : Forms.Form
         Invalidate();
     }
 
-    public void Begin(Frame frozen, Frame dim, PixelRect screen, IReadOnlyList<OnScreenWindow> windows, long started)
+    public void Begin(Frame frozen, Frame dim, PixelRect screen, IReadOnlyList<OnScreenWindow> windows, long started, bool colorMode = false)
     {
+        ColorMode = colorMode;
         this.frozen = frozen ?? throw new ArgumentNullException(nameof(frozen));
         this.dim = dim ?? throw new ArgumentNullException(nameof(dim));
         this.screen = screen;
@@ -108,7 +114,7 @@ public sealed class AreaOverlay : Forms.Form
         magnifierDrawn = Rectangle.Empty;
         pillDrawn = Rectangle.Empty;
         mouse = new Point(Forms.Cursor.Position.X - screen.X, Forms.Cursor.Position.Y - screen.Y);
-        hovered = WindowPick.At(this.windows, mouse.X, mouse.Y);
+        hovered = colorMode ? null : WindowPick.At(this.windows, mouse.X, mouse.Y);
         highlight = hovered is null ? null : ToRect(hovered.Bounds);
         glideTimer.Stop();
         Native.Place(Handle, screen.X, screen.Y, screen.Width, screen.Height);
@@ -152,6 +158,16 @@ public sealed class AreaOverlay : Forms.Form
     {
         ArgumentNullException.ThrowIfNull(e);
         if (e.KeyCode == Forms.Keys.Escape) Cancel();
+        if (ColorMode)
+        {
+            var step = e.Shift ? 10 : 1;
+            var dx = e.KeyCode == Forms.Keys.Left ? -step : e.KeyCode == Forms.Keys.Right ? step : 0;
+            var dy = e.KeyCode == Forms.Keys.Up ? -step : e.KeyCode == Forms.Keys.Down ? step : 0;
+            if (dx != 0 || dy != 0) Native.SetCursor(mouse.X + screen.X + dx, mouse.Y + screen.Y + dy);
+            if (e.KeyCode == Forms.Keys.Enter) PickColor(mouse);
+            base.OnKeyDown(e);
+            return;
+        }
         if (e.KeyCode == Forms.Keys.Space && start is null && PickWindows)
         {
             windowMode = !windowMode;
@@ -169,7 +185,7 @@ public sealed class AreaOverlay : Forms.Form
             Cancel();
             return;
         }
-        if (e.Button == Forms.MouseButtons.Left)
+        if (e.Button == Forms.MouseButtons.Left && !ColorMode)
         {
             InvalidateGuides(mouse);
             start = e.Location;
@@ -187,7 +203,7 @@ public sealed class AreaOverlay : Forms.Form
             if (highlight is not null) HideHighlight();
             InvalidateSelectionChange(Box(from, before), Box(from, mouse));
         }
-        else if (start is null)
+        else if (start is null && !ColorMode)
         {
             if (!windowMode)
             {
@@ -204,6 +220,11 @@ public sealed class AreaOverlay : Forms.Form
     {
         ArgumentNullException.ThrowIfNull(e);
         base.OnMouseUp(e);
+        if (ColorMode && e.Button == Forms.MouseButtons.Left)
+        {
+            PickColor(e.Location);
+            return;
+        }
         if (e.Button != Forms.MouseButtons.Left || start is not { } from || frozen is null) return;
         start = null;
         var bounds = new PixelRect(0, 0, frozen.Width, frozen.Height);
@@ -270,7 +291,7 @@ public sealed class AreaOverlay : Forms.Form
         }
         else
         {
-            if (!windowMode)
+            if (!windowMode && !ColorMode)
             {
                 g.DrawLine(guidePen, clip.Left, mouse.Y, clip.Right, mouse.Y);
                 g.DrawLine(guidePen, mouse.X, clip.Top, mouse.X, clip.Bottom);
@@ -645,6 +666,13 @@ public sealed class AreaOverlay : Forms.Form
             patch.UnlockBits(data);
         }
         return patch;
+    }
+
+    private void PickColor(Point at)
+    {
+        var color = PixelAt(at.X, at.Y);
+        End();
+        ColorPicked?.Invoke(this, color);
     }
 
     private unsafe Color PixelAt(int x, int y)

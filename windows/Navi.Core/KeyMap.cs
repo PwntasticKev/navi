@@ -17,6 +17,7 @@ public enum NaviAction
     Record,
     OpenHistory,
     MenuAtMouse,
+    PickColor,
 }
 
 [Flags]
@@ -60,6 +61,7 @@ public static class KeyMap
         [NaviAction.Record] = new(CtrlAltShift, "5"),
         [NaviAction.OpenHistory] = new(KeyModifiers.Win, "V"),
         [NaviAction.MenuAtMouse] = new(CtrlAltShift, "N"),
+        [NaviAction.PickColor] = new(CtrlAltShift, "C"),
     };
 
     private static readonly IReadOnlyDictionary<NaviAction, Shortcut> WindowsKeys = Merge(new Dictionary<NaviAction, Shortcut>

@@ -349,4 +349,10 @@ internal static partial class Native
         if (Program.IsDev && Environment.GetEnvironmentVariable("NAVI_SHOW_IN_CAPTURE") == "1") return;
         if (!SetWindowDisplayAffinity(hWnd, 0x11)) ErrorLog.Write($"Could not hide a window from capture (error {Marshal.GetLastPInvokeError()})");
     }
+
+    [LibraryImport("user32.dll", EntryPoint = "SetCursorPos")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetCursorPosition(int x, int y);
+
+    public static void SetCursor(int x, int y) => SetCursorPosition(x, y);
 }
