@@ -29,6 +29,7 @@ public sealed class NaviApp : IDisposable
     private (Frame Frozen, Frame Dim, PixelRect Screen)? area;
     private CornerCards? cards;
     private ClipboardWatcher? clipboard;
+    private IntPtr areaReturnTo;
     private HistoryPicker? picker;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<CornerCard, string> savedFiles = [];
 
@@ -55,6 +56,7 @@ public sealed class NaviApp : IDisposable
         overlay.Cancelled += (_, _) => OnAreaCancelled();
         cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer });
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => cards?.Warm());
+        application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => HistoryPicker.Prefetch(inbox));
         ScreenGrabber.Warm();
         ThreadPool.QueueUserWorkItem(_ => WindowList.Prefetch(WindowList.TopToBottom(ScreenCapture.VirtualScreen)));
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
@@ -127,6 +129,7 @@ public sealed class NaviApp : IDisposable
     {
         if (overlay is null || overlay.Active) return;
         var started = PressedAt();
+        areaReturnTo = Native.ForegroundWindow();
         var screen = ScreenCapture.VirtualScreen;
         var frozen = Frame.Grab(screen);
         Timing.Log("select → frozen", started);
@@ -141,6 +144,7 @@ public sealed class NaviApp : IDisposable
 
     private void OnAreaSelected(PixelRect rect)
     {
+        ReturnFocus();
         if (area is not { } current) return;
         var (frozen, dim, origin) = current;
         area = null;
@@ -151,11 +155,19 @@ public sealed class NaviApp : IDisposable
 
     private void OnAreaCancelled()
     {
+        ReturnFocus();
         if (area is not { } current) return;
         var (frozen, dim, _) = current;
         area = null;
         dim.Dispose();
         frozen.Dispose();
+    }
+
+    private void ReturnFocus()
+    {
+        var target = areaReturnTo;
+        areaReturnTo = IntPtr.Zero;
+        if (target != IntPtr.Zero) Native.BringToFront(target);
     }
 
     private void CaptureFullscreen()
@@ -201,6 +213,7 @@ public sealed class NaviApp : IDisposable
             Timing.Log($"{label} → png", started);
             if (clip is not null && hotKeys is not null) ClipboardShot.AddPng(hotKeys.Handle, clip.Sequence, png);
             shot.InboxId = inbox.AddFile(png, "png", CaptureKind.Screenshot, deduplicate: false)?.Id;
+            if (shot.InboxId is { } id) HistoryPicker.Remember(id, thumbnail);
             Timing.Log($"{label} → saved", started);
         }
 #pragma warning disable CA1031
@@ -223,9 +236,11 @@ public sealed class NaviApp : IDisposable
             picker.Close();
             return;
         }
+        var started = PressedAt();
         var target = Native.ForegroundWindow();
-        var next = new HistoryPicker(inbox, Forms.Cursor.Position, item => PasteItem(item, target));
+        var next = new HistoryPicker(inbox, Forms.Cursor.Position, target, item => PasteItem(item, target));
         next.Closed += (_, _) => { if (picker == next) picker = null; };
+        next.ContentRendered += (_, _) => Timing.Log("history → shown", started);
         picker = next;
         next.Show();
     }
