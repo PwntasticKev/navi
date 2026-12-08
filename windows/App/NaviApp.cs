@@ -9,7 +9,7 @@ namespace Navi.App;
 public sealed class NaviApp : IDisposable
 {
     private static readonly HashSet<MenuCommand> Built =
-        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
+        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
 
     private static readonly HashSet<NaviAction> BuiltKeys =
         [NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
@@ -29,6 +29,7 @@ public sealed class NaviApp : IDisposable
     private (Frame Frozen, Frame Dim, PixelRect Screen)? area;
     private CornerCards? cards;
     private ClipboardWatcher? clipboard;
+    private PinBoard? pins;
     private IntPtr areaReturnTo;
     private bool pickingForRecording;
     private ScreenRecorder? recorder;
@@ -65,7 +66,8 @@ public sealed class NaviApp : IDisposable
         overlay = new AreaOverlay();
         overlay.Selected += (_, rect) => OnAreaSelected(rect);
         overlay.Cancelled += (_, _) => OnAreaCancelled();
-        cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer });
+        cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer, Pin = PinCard });
+        pins = new PinBoard(png => { if (hotKeys is not null) ClipboardShot.FromPng(png).Set(hotKeys.Handle); });
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => cards?.Warm());
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => HistoryPicker.Prefetch(inbox));
         ScreenGrabber.Warm();
@@ -102,6 +104,7 @@ public sealed class NaviApp : IDisposable
         open?.Close();
         settingsWindow?.Close();
         overlay?.Dispose();
+        pins?.CloseAll();
         cards?.CloseAll();
         OnAreaCancelled();
         keyboardHook?.Dispose();
@@ -440,6 +443,14 @@ public sealed class NaviApp : IDisposable
         timer.Start();
     }
 
+    private void PinCard(CornerCard card)
+    {
+        if (card.Shot.VideoPath is not null || pins is null) return;
+        var display = card.Shot.Display;
+        pins.Pin(card.Shot.Png.Result, new System.Drawing.Point(display.X + (display.Width / 2), display.Y + (display.Height / 2)));
+        cards?.Close(card);
+    }
+
     private void CopyCard(CornerCard card)
     {
         if (hotKeys is null) return;
@@ -517,7 +528,7 @@ public sealed class NaviApp : IDisposable
 
     private void ShowMenu(System.Drawing.Point at)
     {
-        var state = new MenuState(settings.Current.ShortcutStyle, IsRecording: recorder is not null, HasPins: false, HasCards: cards?.HasCards ?? false);
+        var state = new MenuState(settings.Current.ShortcutStyle, IsRecording: recorder is not null, HasPins: pins?.HasPins ?? false, HasCards: cards?.HasCards ?? false);
         var menu = new MenuPanel(NaviMenuModel.Build(state), Built.Contains, Run);
         Present(menu, at);
     }
@@ -554,6 +565,12 @@ public sealed class NaviApp : IDisposable
             case MenuCommand.RecordScreen:
             case MenuCommand.StopRecording:
                 AfterMenuCloses(ToggleRecording);
+                break;
+            case MenuCommand.UnlockPinnedShots:
+                pins?.UnlockAll();
+                break;
+            case MenuCommand.ClosePinnedShots:
+                pins?.CloseAll();
                 break;
             case MenuCommand.CloseAllCards:
                 cards?.CloseAll();

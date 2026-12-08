@@ -24,6 +24,8 @@ public sealed class CardActions
     public required Action<CornerCard> Save { get; init; }
 
     public required Action<CornerCard> ShowInExplorer { get; init; }
+
+    public required Action<CornerCard> Pin { get; init; }
 }
 
 public sealed class CornerCards
@@ -103,6 +105,7 @@ public sealed class CornerCard : Window
     private const int KeyCopy = 1;
     private const int KeySave = 2;
     private const int KeyClose = 3;
+    private const int KeyPin = 4;
 
     private static readonly Brush CardBack = Frozen(new SolidColorBrush(Color.FromRgb(0x29, 0x29, 0x29)));
     private static readonly Brush CardEdge = Frozen(new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)));
@@ -116,6 +119,8 @@ public sealed class CornerCard : Window
     private readonly Image image;
     private readonly TextBlock durationLabel = new() { FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
     private readonly Border durationPill;
+    private Button? pinButton;
+    private MenuItem pinItem = null!;
     private readonly BlurEffect blur = new() { Radius = 0 };
     private readonly TextBlock copyLabel = new() { Text = "Copy" };
     private System.Drawing.Point? pressedAt;
@@ -192,6 +197,8 @@ public sealed class CornerCard : Window
         image.Source = shot.Thumbnail;
         durationLabel.Text = shot.Duration is { } time ? RecordBar.Duration(time) : "";
         durationPill.Visibility = shot.Duration is null ? Visibility.Collapsed : Visibility.Visible;
+        if (pinButton is not null) pinButton.Visibility = shot.VideoPath is null ? Visibility.Visible : Visibility.Collapsed;
+        pinItem.Visibility = shot.VideoPath is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal void Park()
@@ -270,6 +277,9 @@ public sealed class CornerCard : Window
                 case KeyClose:
                     stack.Close(this);
                     break;
+                case KeyPin:
+                    if (Shot.VideoPath is null) actions.Pin(this);
+                    break;
                 default:
                     break;
             }
@@ -289,12 +299,14 @@ public sealed class CornerCard : Window
             Native.RegisterHotKey(handle, KeyCopy, Native.ModControl | Native.ModNoRepeat, 0x43);
             Native.RegisterHotKey(handle, KeySave, Native.ModControl | Native.ModNoRepeat, 0x53);
             Native.RegisterHotKey(handle, KeyClose, Native.ModControl | Native.ModNoRepeat, 0x57);
+            Native.RegisterHotKey(handle, KeyPin, Native.ModControl | Native.ModNoRepeat, 0x50);
         }
         else
         {
             Native.UnregisterHotKey(handle, KeyCopy);
             Native.UnregisterHotKey(handle, KeySave);
             Native.UnregisterHotKey(handle, KeyClose);
+            Native.UnregisterHotKey(handle, KeyPin);
         }
     }
 
@@ -357,6 +369,8 @@ public sealed class CornerCard : Window
         middle.Children.Add(Pill(copyLabel, () => actions.Copy(this)));
         middle.Children.Add(Pill(new TextBlock { Text = "Save" }, () => actions.Save(this), top: 6));
         layer.Children.Add(middle);
+        pinButton = Circle("", "Pin to screen (Ctrl+P)", HorizontalAlignment.Left, VerticalAlignment.Top, () => actions.Pin(this));
+        layer.Children.Add(pinButton);
         layer.Children.Add(Circle("", "Close (Ctrl+W)", HorizontalAlignment.Right, VerticalAlignment.Top, () => stack.Close(this)));
         layer.Children.Add(Circle("", "Show in Explorer", HorizontalAlignment.Right, VerticalAlignment.Bottom, () => actions.ShowInExplorer(this)));
         return layer;
@@ -421,6 +435,8 @@ public sealed class CornerCard : Window
         var menu = new ContextMenu();
         menu.Items.Add(Item("Copy", () => actions.Copy(this)));
         menu.Items.Add(Item("Save", () => actions.Save(this)));
+        pinItem = Item("Pin to Screen", () => actions.Pin(this));
+        menu.Items.Add(pinItem);
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Show in Explorer", () => actions.ShowInExplorer(this)));
         menu.Items.Add(Item("Close", () => stack.Close(this)));
