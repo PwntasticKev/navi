@@ -2,6 +2,7 @@ namespace Navi.Core;
 
 public enum MarkupTool
 {
+    Select,
     Arrow,
     Rectangle,
     FilledRectangle,
@@ -33,6 +34,7 @@ public static class Markup
 
     public static char Shortcut(MarkupTool tool) => tool switch
     {
+        MarkupTool.Select => 'V',
         MarkupTool.Arrow => 'A',
         MarkupTool.Rectangle => 'R',
         MarkupTool.FilledRectangle => 'F',
@@ -48,6 +50,26 @@ public static class Markup
         MarkupTool.Crop => 'C',
         _ => ' ',
     };
+
+    public static (double X, double Y, double Width, double Height) Bounds(MarkupTool kind, MarkPoint start, MarkPoint end, IReadOnlyList<MarkPoint> points, double width, double fontSize)
+    {
+        ArgumentNullException.ThrowIfNull(points);
+        if (kind is MarkupTool.Pencil or MarkupTool.Highlighter && points.Count > 0)
+        {
+            var minX = points.Min(p => p.X);
+            var minY = points.Min(p => p.Y);
+            var pad = kind == MarkupTool.Highlighter ? width * 2 : width / 2;
+            return (minX - pad, minY - pad, points.Max(p => p.X) - minX + (pad * 2), points.Max(p => p.Y) - minY + (pad * 2));
+        }
+        if (kind == MarkupTool.Counter)
+        {
+            var r = CounterRadius(fontSize);
+            return (start.X - r, start.Y - r, r * 2, r * 2);
+        }
+        var (x, y, w, h) = Box(start, end);
+        var grow = Math.Max(width, 4);
+        return (x - grow, y - grow, w + (grow * 2), h + (grow * 2));
+    }
 
     public static MarkupTool? ForShortcut(char key) =>
         Tools.Cast<MarkupTool?>().FirstOrDefault(tool => Shortcut(tool!.Value) == char.ToUpperInvariant(key));

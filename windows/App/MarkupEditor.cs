@@ -21,15 +21,15 @@ public sealed class Mark
 
     public List<MarkPoint> Points { get; init; } = [];
 
-    public Color Color { get; init; }
+    public Color Color { get; set; }
 
-    public double Width { get; init; }
+    public double Width { get; set; }
 
     public string? Text { get; set; }
 
     public int Number { get; init; }
 
-    public double FontSize { get; init; }
+    public double FontSize { get; set; }
 
     public Mark Copy() => new()
     {
@@ -81,6 +81,31 @@ public sealed class MarkupCanvas : FrameworkElement
 
     public Rect? CropBox { get; set; }
 
+    public Mark? Selected { get; set; }
+
+    public static Rect Bounds(Mark mark)
+    {
+        ArgumentNullException.ThrowIfNull(mark);
+        if (mark.Kind == MarkupTool.Text)
+        {
+            var text = new FormattedText(mark.Text ?? "", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TextFace, mark.FontSize, Brushes.Black, 1.0);
+            return new Rect(mark.Start.X - 4, mark.Start.Y - 4, text.Width + 8, text.Height + 8);
+        }
+        var (x, y, w, h) = Markup.Bounds(mark.Kind, mark.Start, mark.End, mark.Points, mark.Width, mark.FontSize);
+        return new Rect(x, y, w, h);
+    }
+
+    public Mark? HitTest(MarkPoint at)
+    {
+        for (var i = Marks.Count - 1; i >= 0; i--)
+        {
+            var bounds = Bounds(Marks[i]);
+            bounds.Inflate(6 * PixelsPerUnit, 6 * PixelsPerUnit);
+            if (bounds.Contains(at.X, at.Y)) return Marks[i];
+        }
+        return null;
+    }
+
     public double PixelsPerUnit => ActualWidth <= 0 ? 1 : Image.PixelWidth / ActualWidth;
 
     public MarkPoint ToImage(Point at) => new(at.X * PixelsPerUnit, at.Y * PixelsPerUnit);
@@ -92,6 +117,13 @@ public sealed class MarkupCanvas : FrameworkElement
         dc.DrawImage(Image, full);
         foreach (var mark in Marks) Draw(dc, mark, full);
         if (Live is not null) Draw(dc, Live, full);
+        if (editing && Selected is not null && Marks.Contains(Selected))
+        {
+            var outline = Bounds(Selected);
+            var dash = new Pen(Brushes.White, 1.5 * PixelsPerUnit) { DashStyle = new DashStyle([4, 3], 0) };
+            dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(0x90, 0, 0, 0)), 3 * PixelsPerUnit), outline);
+            dc.DrawRectangle(null, dash, outline);
+        }
         if (editing && CropBox is { } crop)
         {
             dc.DrawGeometry(CropShade, null, new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(full), new RectangleGeometry(crop)));
@@ -220,6 +252,7 @@ public sealed class MarkupEditor : Window
 
     private static readonly Dictionary<MarkupTool, string> Glyphs = new()
     {
+        [MarkupTool.Select] = "⬉",
         [MarkupTool.Arrow] = "↗",
         [MarkupTool.Rectangle] = "▭",
         [MarkupTool.FilledRectangle] = "■",
@@ -246,6 +279,7 @@ public sealed class MarkupEditor : Window
     private Color color = Presets[0];
     private double size = Markup.StrokeSizes[1];
     private MarkPoint? pressed;
+    private (Mark Mark, MarkPoint From, Mark Original, bool Moved)? moving;
     private TextBox? editing;
     private MarkPoint editingAt;
 
@@ -341,6 +375,7 @@ public sealed class MarkupEditor : Window
             var dot = Button("●", SizeNames[i], value == size, () =>
             {
                 size = value;
+                Restyle();
                 BuildToolbar();
             });
             ((TextBlock)dot.Content).FontSize = 7 + (i * 4);
@@ -366,6 +401,7 @@ public sealed class MarkupEditor : Window
             {
                 color = preset;
                 popup.IsOpen = false;
+                Restyle();
                 BuildToolbar();
             };
             grid.Children.Add(chip);
@@ -403,6 +439,18 @@ public sealed class MarkupEditor : Window
     {
         var at = canvas.ToImage(e.GetPosition(canvas));
         CommitText();
+        if (tool == MarkupTool.Select)
+        {
+            var hit = canvas.HitTest(at);
+            canvas.Selected = hit;
+            if (hit is not null)
+            {
+                moving = (hit, at, hit.Copy(), false);
+                canvas.CaptureMouse();
+            }
+            canvas.InvalidateVisual();
+            return;
+        }
         if (tool == MarkupTool.Text)
         {
             StartText(at, e.GetPosition(canvas));
@@ -424,6 +472,24 @@ public sealed class MarkupEditor : Window
 
     private void OnMove(object sender, MouseEventArgs e)
     {
+        if (moving is { } move)
+        {
+            var now = canvas.ToImage(e.GetPosition(canvas));
+            var dx = now.X - move.From.X;
+            var dy = now.Y - move.From.Y;
+            if (!move.Moved)
+            {
+                if (Math.Abs(dx) < 2 && Math.Abs(dy) < 2) return;
+                Remember();
+                moving = move with { Moved = true };
+            }
+            move.Mark.Start = new MarkPoint(move.Original.Start.X + dx, move.Original.Start.Y + dy);
+            move.Mark.End = new MarkPoint(move.Original.End.X + dx, move.Original.End.Y + dy);
+            move.Mark.Points.Clear();
+            move.Mark.Points.AddRange(move.Original.Points.Select(p => new MarkPoint(p.X + dx, p.Y + dy)));
+            canvas.InvalidateVisual();
+            return;
+        }
         if (pressed is null || canvas.Live is not { } live) return;
         var at = canvas.ToImage(e.GetPosition(canvas));
         at = new MarkPoint(Math.Clamp(at.X, 0, canvas.Image.PixelWidth), Math.Clamp(at.Y, 0, canvas.Image.PixelHeight));
@@ -439,6 +505,12 @@ public sealed class MarkupEditor : Window
 
     private void OnUp(object sender, MouseButtonEventArgs e)
     {
+        if (moving is not null)
+        {
+            moving = null;
+            canvas.ReleaseMouseCapture();
+            return;
+        }
         if (pressed is null || canvas.Live is not { } live) return;
         pressed = null;
         canvas.ReleaseMouseCapture();
@@ -459,7 +531,35 @@ public sealed class MarkupEditor : Window
         {
             Remember();
             canvas.Marks.Add(live);
+            SelectNew(live);
         }
+        canvas.InvalidateVisual();
+    }
+
+    private void SelectNew(Mark mark)
+    {
+        canvas.Selected = mark;
+        tool = MarkupTool.Select;
+        BuildToolbar();
+    }
+
+    private void DeleteSelected()
+    {
+        if (canvas.Selected is not { } mark || !canvas.Marks.Contains(mark)) return;
+        Remember();
+        canvas.Marks.Remove(mark);
+        canvas.Selected = null;
+        canvas.InvalidateVisual();
+    }
+
+    private void Restyle()
+    {
+        if (canvas.Selected is not { } mark || !canvas.Marks.Contains(mark)) return;
+        Remember();
+        mark.Color = color;
+        if (mark.Kind is MarkupTool.Text) mark.FontSize = Markup.FontSize(size, scale);
+        else if (mark.Kind is MarkupTool.Counter) mark.FontSize = Markup.FontSize(size, scale) * 0.8;
+        else mark.Width = size * scale;
         canvas.InvalidateVisual();
     }
 
@@ -494,7 +594,9 @@ public sealed class MarkupEditor : Window
         editing = null;
         if (text.Length == 0) return;
         Remember();
-        canvas.Marks.Add(new Mark { Kind = MarkupTool.Text, Start = editingAt, End = editingAt, Color = color, Text = text, FontSize = Markup.FontSize(size, scale) });
+        var mark = new Mark { Kind = MarkupTool.Text, Start = editingAt, End = editingAt, Color = color, Text = text, FontSize = Markup.FontSize(size, scale) };
+        canvas.Marks.Add(mark);
+        SelectNew(mark);
         canvas.InvalidateVisual();
     }
 
@@ -518,6 +620,7 @@ public sealed class MarkupEditor : Window
             return;
         }
         if (e.Key == Key.Escape) Close();
+        else if (e.Key is Key.Delete or Key.Back) DeleteSelected();
         else if (e.Key == Key.Enter && ctrl) Finish();
         else if (e.Key == Key.Z && ctrl && shift) Redo();
         else if (e.Key == Key.Z && ctrl) Undo();
