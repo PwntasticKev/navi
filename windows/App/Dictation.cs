@@ -19,6 +19,7 @@ public sealed class Dictation : IDisposable
     private readonly Func<NaviSettings> settings;
     private readonly Action<bool> captureEscape;
     private readonly DispatcherTimer pump = new() { Interval = TimeSpan.FromMilliseconds(30) };
+    private readonly DispatcherTimer idle = new() { Interval = TimeSpan.FromMinutes(15) };
     private readonly List<float> audio = [];
     private Transcriber? transcriber;
     private Task? loading;
@@ -36,6 +37,7 @@ public sealed class Dictation : IDisposable
         this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
         this.captureEscape = captureEscape ?? throw new ArgumentNullException(nameof(captureEscape));
         pump.Tick += (_, _) => Pump();
+        idle.Tick += (_, _) => Unload();
     }
 
     public bool Listening => mic is not null;
@@ -59,6 +61,7 @@ public sealed class Dictation : IDisposable
             var made = Transcriber.Load();
             Timing.Log("speech → model loaded", started);
             transcriber = made;
+            _ = dispatcher.BeginInvoke(() => idle.Start());
         });
     }
 
@@ -107,6 +110,7 @@ public sealed class Dictation : IDisposable
 
     private void Start()
     {
+        idle.Stop();
         target = Native.ForegroundWindow();
         pressedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         locked = false;
@@ -123,6 +127,16 @@ public sealed class Dictation : IDisposable
         pill.ShowListening(Forms.Cursor.Position);
         pump.Start();
         Prepare();
+    }
+
+    private void Unload()
+    {
+        idle.Stop();
+        if (Listening || loading is { IsCompleted: false }) return;
+        var old = transcriber;
+        transcriber = null;
+        old?.Dispose();
+        ErrorLog.Write("Speech model unloaded after 15 idle minutes");
     }
 
     private void Pump()
@@ -184,6 +198,7 @@ public sealed class Dictation : IDisposable
             return;
         }
         Timing.Log("dictation → text", started);
+        idle.Start();
         pill?.Hide();
         if (mine != generation) return;
         var text = DictationText.Clean(raw);

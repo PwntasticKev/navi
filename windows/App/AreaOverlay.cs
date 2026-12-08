@@ -11,6 +11,7 @@ public sealed class AreaOverlay : Forms.Form
     public const int DimKeep = 145;
 
     private const int WmDpiChanged = 0x02E0;
+    private static readonly TimeSpan GraceAfterOpen = TimeSpan.FromMilliseconds(400);
     private const int LabelGap = 6;
     private const int LabelPadX = 6;
     private const int LabelPadY = 3;
@@ -47,6 +48,7 @@ public sealed class AreaOverlay : Forms.Form
     private Rectangle labelDrawn;
     private Rectangle pillDrawn;
     private Region dirty = new();
+    private long shownAt;
 
     public AreaOverlay()
     {
@@ -120,6 +122,7 @@ public sealed class AreaOverlay : Forms.Form
         hovered = colorMode ? null : WindowPick.At(this.windows, mouse.X, mouse.Y);
         highlight = hovered is null ? null : ToRect(hovered.Bounds);
         glideTimer.Stop();
+        shownAt = System.Diagnostics.Stopwatch.GetTimestamp();
         Native.Place(Handle, screen.X, screen.Y, screen.Width, screen.Height);
         Show();
         Native.Place(Handle, screen.X, screen.Y, screen.Width, screen.Height);
@@ -153,6 +156,20 @@ public sealed class AreaOverlay : Forms.Form
             return;
         }
         base.WndProc(ref m);
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        if (Active && System.Diagnostics.Stopwatch.GetElapsedTime(shownAt) < GraceAfterOpen)
+        {
+            BeginInvoke(() =>
+            {
+                if (!Active) return;
+                Activate();
+                Native.BringToFront(Handle);
+            });
+        }
     }
 
     protected override void OnFormClosing(Forms.FormClosingEventArgs e)
