@@ -43,6 +43,21 @@ public sealed unsafe class Frame : IDisposable
     public static Frame Grab(PixelRect rect)
     {
         var frame = new Frame(rect.Width, rect.Height);
+        if (ScreenGrabber.TryGrab(rect, frame)) return frame;
+        frame.BitBltFrom(rect);
+        return frame;
+    }
+
+    public static Frame GrabWithGdi(PixelRect rect)
+    {
+        var frame = new Frame(rect.Width, rect.Height);
+        frame.BitBltFrom(rect);
+        return frame;
+    }
+
+    private void BitBltFrom(PixelRect rect)
+    {
+        var frame = this;
         var screen = Native.GetDC(IntPtr.Zero);
         try
         {
@@ -56,7 +71,6 @@ public sealed unsafe class Frame : IDisposable
         {
             _ = Native.ReleaseDC(IntPtr.Zero, screen);
         }
-        return frame;
     }
 
     public Frame Dimmed(int keep)

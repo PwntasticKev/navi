@@ -1,3 +1,4 @@
+
 using System.Windows;
 using Navi.Core;
 using Forms = System.Windows.Forms;
@@ -46,6 +47,8 @@ public sealed class NaviApp : IDisposable
         overlay = new AreaOverlay();
         overlay.Selected += (_, rect) => OnAreaSelected(rect);
         overlay.Cancelled += (_, _) => OnAreaCancelled();
+        ScreenGrabber.Warm();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
         RegisterHotKeys();
         StartupRegistration.Apply(settings.Current.StartWithWindows);
         settings.Changed += OnSettingsChanged;
@@ -55,6 +58,8 @@ public sealed class NaviApp : IDisposable
     public void Dispose()
     {
         settings.Changed -= OnSettingsChanged;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged;
+        ScreenGrabber.Reset();
         updater.Dispose();
         open?.Close();
         settingsWindow?.Close();
@@ -64,6 +69,8 @@ public sealed class NaviApp : IDisposable
         hotKeys?.Dispose();
         tray?.Dispose();
     }
+
+    private static void OnDisplaysChanged(object? sender, EventArgs e) => ScreenGrabber.Reset();
 
     private void OnSettingsChanged(object? sender, NaviSettings next)
     {
