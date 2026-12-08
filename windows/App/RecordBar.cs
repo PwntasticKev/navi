@@ -53,6 +53,8 @@ public sealed class RecordFrame : Window
         Place();
     }
 
+    public void SetColor(Color color) => border.BorderBrush = new SolidColorBrush(color);
+
     public void ShowRecording() => border.BorderBrush = new SolidColorBrush(Color.FromArgb(0xD0, 0xEF, 0x44, 0x44));
 
     private void Place()

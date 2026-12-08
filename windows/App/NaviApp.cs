@@ -1,5 +1,6 @@
 
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using Navi.Core;
 using Forms = System.Windows.Forms;
@@ -9,10 +10,10 @@ namespace Navi.App;
 public sealed class NaviApp : IDisposable
 {
     private static readonly HashSet<MenuCommand> Built =
-        [MenuCommand.AllInOne, MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.CaptureText, MenuCommand.SelfTimer, MenuCommand.Timer3, MenuCommand.Timer5, MenuCommand.Timer10, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
+        [MenuCommand.AllInOne, MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.CaptureText, MenuCommand.ScrollingCapture, MenuCommand.SelfTimer, MenuCommand.Timer3, MenuCommand.Timer5, MenuCommand.Timer10, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
 
     private static readonly HashSet<NaviAction> BuiltKeys =
-        [NaviAction.AllInOne, NaviAction.PickColor, NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.CaptureText, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
+        [NaviAction.AllInOne, NaviAction.PickColor, NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.CaptureText, NaviAction.ScrollingCapture, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
 
     private static readonly TimeSpan MenuFade = TimeSpan.FromMilliseconds(150);
 
@@ -33,6 +34,8 @@ public sealed class NaviApp : IDisposable
     private IntPtr areaReturnTo;
     private bool pickingForRecording;
     private bool pickingForText;
+    private bool pickingForScroll;
+    private ScrollCapture? scrolling;
     private AllInOneBar? aioBar;
     private int selfTimer;
     private ScreenRecorder? recorder;
@@ -159,6 +162,10 @@ public sealed class NaviApp : IDisposable
                 open?.CloseAll();
                 CaptureArea(forColor: true);
                 break;
+            case NaviAction.ScrollingCapture:
+                open?.CloseAll();
+                CaptureArea(forScroll: true);
+                break;
             case NaviAction.CaptureText:
                 open?.CloseAll();
                 CaptureArea(forText: true);
@@ -176,9 +183,10 @@ public sealed class NaviApp : IDisposable
         }
     }
 
-    private void CaptureArea(bool forRecording = false, int timer = 0, bool forText = false, bool forColor = false)
+    private void CaptureArea(bool forRecording = false, int timer = 0, bool forText = false, bool forColor = false, bool forScroll = false)
     {
-        if (overlay is null || overlay.Active) return;
+        if (overlay is null || overlay.Active || scrolling is not null) return;
+        pickingForScroll = forScroll;
         pickingForRecording = forRecording;
         pickingForText = forText;
         selfTimer = timer;
@@ -189,7 +197,7 @@ public sealed class NaviApp : IDisposable
         Timing.Log("select → frozen", started);
         var dim = frozen.Dimmed(forColor ? 256 : AreaOverlay.DimKeep);
         Timing.Log("select → dimmed", started);
-        IReadOnlyList<OnScreenWindow> windows = forText || forColor ? [] : WindowList.TopToBottom(screen);
+        IReadOnlyList<OnScreenWindow> windows = forText || forColor || forScroll ? [] : WindowList.TopToBottom(screen);
         WindowList.Prefetch(windows);
         Timing.Log("select → windows", started);
         area = (frozen, dim, screen);
@@ -222,6 +230,12 @@ public sealed class NaviApp : IDisposable
         if (pickingForText)
         {
             _ = CopyTextFrom(frozen, rect, onScreen);
+            return;
+        }
+        if (pickingForScroll)
+        {
+            frozen.Dispose();
+            StartScrolling(onScreen);
             return;
         }
         if (overlay?.PickedWindow is { } picked && WindowShot.TryGrab(picked.Handle, onScreen) is { } windowShot)
@@ -491,6 +505,20 @@ public sealed class NaviApp : IDisposable
         await KeepAsync(frame, new PixelRect(0, 0, display.Width, display.Height), display, Timing.Now, "fullscreen").ConfigureAwait(true);
     }
 
+    private void StartScrolling(PixelRect area)
+    {
+        var display = ScreenCapture.DisplayOf(area);
+        var session = new ScrollCapture(area, (bgra, width, height) =>
+        {
+            var frame = Frame.Blank(width, height);
+            Marshal.Copy(bgra, 0, frame.Bits, bgra.Length);
+            _ = KeepAsync(frame, new PixelRect(0, 0, width, height), display, Timing.Now, "scroll");
+        });
+        session.Ended += (_, _) => { if (scrolling == session) scrolling = null; };
+        scrolling = session;
+        session.Start();
+    }
+
     private void ReturnFocus()
     {
         var target = areaReturnTo;
@@ -747,6 +775,9 @@ public sealed class NaviApp : IDisposable
                 break;
             case MenuCommand.AllInOne:
                 AfterMenuCloses(CaptureAllInOne);
+                break;
+            case MenuCommand.ScrollingCapture:
+                AfterMenuCloses(() => CaptureArea(forScroll: true));
                 break;
             case MenuCommand.CaptureText:
                 AfterMenuCloses(() => CaptureArea(forText: true));
