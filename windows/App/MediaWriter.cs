@@ -1,0 +1,173 @@
+using System.Runtime.InteropServices;
+
+namespace Navi.App;
+
+public sealed unsafe partial class MediaWriter : IDisposable
+{
+    public const long TicksPerSecond = 10_000_000;
+
+    private static readonly Guid MajorType = new("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
+    private static readonly Guid Video = new("73646976-0000-0010-8000-00aa00389b71");
+    private static readonly Guid Subtype = new("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
+    private static readonly Guid H264 = new("34363248-0000-0010-8000-00aa00389b71");
+    private static readonly Guid Rgb32 = new("00000016-0000-0010-8000-00aa00389b71");
+    private static readonly Guid AverageBitrate = new("20332624-fb0d-4d9e-bd0d-cbf6786c102e");
+    private static readonly Guid InterlaceMode = new("e2724bb8-e676-4806-b4b2-a8d6efb44ccd");
+    private static readonly Guid FrameSize = new("1652c33d-d6b2-4012-b834-72030849a37d");
+    private static readonly Guid FrameRate = new("c459a2e8-3d2c-4e44-b132-fee5156c7bb0");
+    private static readonly Guid PixelAspect = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
+    private static readonly Guid DefaultStride = new("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
+    private static readonly Guid HardwareTransforms = new("a634a91c-822b-41b9-a494-4de4643612b0");
+    private static readonly Guid DisableThrottling = new("08b845d8-2b74-4afe-9d53-be16d2d5ae4f");
+
+    private static int started;
+
+    private IntPtr writer;
+    private readonly uint stream;
+    private readonly int width;
+    private readonly int height;
+    private readonly long frameTicks;
+
+    private MediaWriter(IntPtr writer, uint stream, int width, int height, int fps)
+    {
+        this.writer = writer;
+        this.stream = stream;
+        this.width = width;
+        this.height = height;
+        frameTicks = TicksPerSecond / fps;
+    }
+
+    public static void Warm()
+    {
+        if (Interlocked.Exchange(ref started, 1) == 0 && MFStartup(0x00020070, 0) < 0) Volatile.Write(ref started, 0);
+    }
+
+    public static MediaWriter Create(string path, int width, int height, int fps)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (Interlocked.Exchange(ref started, 1) == 0) Check(MFStartup(0x00020070, 0), "MFStartup");
+        IntPtr attributes = IntPtr.Zero, writer = IntPtr.Zero, output = IntPtr.Zero, input = IntPtr.Zero;
+        try
+        {
+            Check(MFCreateAttributes(&attributes, 2), "MFCreateAttributes");
+            SetUInt32(attributes, HardwareTransforms, 1);
+            SetUInt32(attributes, DisableThrottling, 1);
+            fixed (char* url = path) Check(MFCreateSinkWriterFromURL(url, IntPtr.Zero, attributes, &writer), "MFCreateSinkWriterFromURL");
+
+            Check(MFCreateMediaType(&output), "MFCreateMediaType");
+            SetGuid(output, MajorType, Video);
+            SetGuid(output, Subtype, H264);
+            SetUInt32(output, AverageBitrate, Bitrate(width, height, fps));
+            SetUInt32(output, InterlaceMode, 2);
+            SetUInt64(output, FrameSize, ((ulong)width << 32) | (uint)height);
+            SetUInt64(output, FrameRate, ((ulong)fps << 32) | 1);
+            SetUInt64(output, PixelAspect, (1UL << 32) | 1);
+            uint stream;
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint*, int>)Method(writer, 3))(writer, output, &stream), "AddStream");
+
+            Check(MFCreateMediaType(&input), "MFCreateMediaType");
+            SetGuid(input, MajorType, Video);
+            SetGuid(input, Subtype, Rgb32);
+            SetUInt32(input, InterlaceMode, 2);
+            SetUInt64(input, FrameSize, ((ulong)width << 32) | (uint)height);
+            SetUInt64(input, FrameRate, ((ulong)fps << 32) | 1);
+            SetUInt64(input, PixelAspect, (1UL << 32) | 1);
+            SetUInt32(input, DefaultStride, (uint)(width * 4));
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, IntPtr, int>)Method(writer, 4))(writer, stream, input, IntPtr.Zero), "SetInputMediaType");
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, int>)Method(writer, 5))(writer), "BeginWriting");
+            var made = new MediaWriter(writer, stream, width, height, fps);
+            writer = IntPtr.Zero;
+            return made;
+        }
+        finally
+        {
+            Release(ref input);
+            Release(ref output);
+            Release(ref writer);
+            Release(ref attributes);
+        }
+    }
+
+    public void Write(Frame frame, long time)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        var length = (uint)(width * height * 4);
+        IntPtr buffer = IntPtr.Zero, sample = IntPtr.Zero;
+        try
+        {
+            Check(MFCreateMemoryBuffer(length, &buffer), "MFCreateMemoryBuffer");
+            byte* target;
+            uint max, current;
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, byte**, uint*, uint*, int>)Method(buffer, 3))(buffer, &target, &max, &current), "Lock");
+            var rowBytes = width * 4;
+            for (var y = 0; y < height; y++)
+            {
+                Buffer.MemoryCopy((byte*)frame.Bits + ((long)y * frame.Stride), target + ((long)y * rowBytes), rowBytes, rowBytes);
+            }
+            ((delegate* unmanaged[Stdcall]<IntPtr, int>)Method(buffer, 4))(buffer);
+            ((delegate* unmanaged[Stdcall]<IntPtr, uint, int>)Method(buffer, 6))(buffer, length);
+            Check(MFCreateSample(&sample), "MFCreateSample");
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int>)Method(sample, 42))(sample, buffer), "AddBuffer");
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, long, int>)Method(sample, 36))(sample, time), "SetSampleTime");
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, long, int>)Method(sample, 38))(sample, frameTicks), "SetSampleDuration");
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, int>)Method(writer, 6))(writer, stream, sample), "WriteSample");
+        }
+        finally
+        {
+            Release(ref sample);
+            Release(ref buffer);
+        }
+    }
+
+    public void Finish()
+    {
+        if (writer == IntPtr.Zero) return;
+        Check(((delegate* unmanaged[Stdcall]<IntPtr, int>)Method(writer, 11))(writer), "Finalize");
+    }
+
+    public void Dispose() => Release(ref writer);
+
+    private static uint Bitrate(int width, int height, int fps) =>
+        (uint)Math.Clamp((long)width * height * fps / 6, 2_000_000, 40_000_000);
+
+    private static void* Method(IntPtr unknown, int slot) => (*(void***)unknown)[slot];
+
+    private static void Release(ref IntPtr unknown)
+    {
+        if (unknown == IntPtr.Zero) return;
+        ((delegate* unmanaged[Stdcall]<IntPtr, uint>)Method(unknown, 2))(unknown);
+        unknown = IntPtr.Zero;
+    }
+
+    private static void Check(int hr, string step)
+    {
+        if (hr < 0) throw new InvalidOperationException($"{step} failed: 0x{hr:X8}");
+    }
+
+    private static void SetUInt32(IntPtr attributes, Guid key, uint value) =>
+        Check(((delegate* unmanaged[Stdcall]<IntPtr, Guid*, uint, int>)Method(attributes, 21))(attributes, &key, value), "SetUINT32");
+
+    private static void SetUInt64(IntPtr attributes, Guid key, ulong value) =>
+        Check(((delegate* unmanaged[Stdcall]<IntPtr, Guid*, ulong, int>)Method(attributes, 22))(attributes, &key, value), "SetUINT64");
+
+    private static void SetGuid(IntPtr attributes, Guid key, Guid value) =>
+        Check(((delegate* unmanaged[Stdcall]<IntPtr, Guid*, Guid*, int>)Method(attributes, 24))(attributes, &key, &value), "SetGUID");
+
+    [LibraryImport("mfplat.dll")]
+    private static partial int MFStartup(uint version, uint flags);
+
+    [LibraryImport("mfplat.dll")]
+    private static partial int MFCreateAttributes(IntPtr* attributes, uint size);
+
+    [LibraryImport("mfplat.dll")]
+    private static partial int MFCreateMediaType(IntPtr* type);
+
+    [LibraryImport("mfplat.dll")]
+    private static partial int MFCreateMemoryBuffer(uint length, IntPtr* buffer);
+
+    [LibraryImport("mfplat.dll")]
+    private static partial int MFCreateSample(IntPtr* sample);
+
+    [LibraryImport("mfreadwrite.dll")]
+    private static partial int MFCreateSinkWriterFromURL(char* url, IntPtr stream, IntPtr attributes, IntPtr* writer);
+}

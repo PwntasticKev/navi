@@ -12,7 +12,7 @@ using Forms = System.Windows.Forms;
 
 namespace Navi.App;
 
-public sealed record CardShot(Task<byte[]> Png, BitmapSource Thumbnail, DateTimeOffset CreatedAt, PixelRect Display)
+public sealed record CardShot(Task<byte[]> Png, BitmapSource Thumbnail, DateTimeOffset CreatedAt, PixelRect Display, string? VideoPath = null, TimeSpan? Duration = null)
 {
     public Guid? InboxId { get; set; }
 }
@@ -114,6 +114,8 @@ public sealed class CornerCard : Window
     private readonly CornerCards stack;
     private readonly Grid hoverLayer;
     private readonly Image image;
+    private readonly TextBlock durationLabel = new() { FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
+    private readonly Border durationPill;
     private readonly BlurEffect blur = new() { Radius = 0 };
     private readonly TextBlock copyLabel = new() { Text = "Copy" };
     private System.Drawing.Point? pressedAt;
@@ -146,6 +148,8 @@ public sealed class CornerCard : Window
         hoverLayer.IsHitTestVisible = false;
         var body = new Grid { Background = CardBack, ClipToBounds = true };
         body.Children.Add(image);
+        durationPill = new Border { Background = new SolidColorBrush(Color.FromArgb(0xB3, 0, 0, 0)), CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 1, 6, 1), Margin = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed, Child = durationLabel };
+        body.Children.Add(durationPill);
         body.Children.Add(hoverLayer);
         body.Clip = new RectangleGeometry(new Rect(0, 0, CornerCards.Width, CornerCards.Height), 10, 10);
         Content = new Border
@@ -186,6 +190,8 @@ public sealed class CornerCard : Window
     {
         Shot = shot ?? throw new ArgumentNullException(nameof(shot));
         image.Source = shot.Thumbnail;
+        durationLabel.Text = shot.Duration is { } time ? RecordBar.Duration(time) : "";
+        durationPill.Visibility = shot.Duration is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     internal void Park()
@@ -454,6 +460,7 @@ public sealed class CornerCard : Window
 
     private string? DragFile()
     {
+        if (Shot.VideoPath is not null) return File.Exists(Shot.VideoPath) ? Shot.VideoPath : null;
         if (dragFile is not null && File.Exists(dragFile)) return dragFile;
         try
         {

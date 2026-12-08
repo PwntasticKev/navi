@@ -9,10 +9,10 @@ namespace Navi.App;
 public sealed class NaviApp : IDisposable
 {
     private static readonly HashSet<MenuCommand> Built =
-        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.CloseAllCards, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
+        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
 
     private static readonly HashSet<NaviAction> BuiltKeys =
-        [NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
+        [NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
 
     private static readonly TimeSpan MenuFade = TimeSpan.FromMilliseconds(150);
 
@@ -30,6 +30,13 @@ public sealed class NaviApp : IDisposable
     private CornerCards? cards;
     private ClipboardWatcher? clipboard;
     private IntPtr areaReturnTo;
+    private bool pickingForRecording;
+    private ScreenRecorder? recorder;
+    private ScreenRecorder? prepared;
+    private RecordBar? recordBar;
+    private RecordFrame? recordFrame;
+    private PixelRect recordArea;
+    private IntPtr recordReturnTo;
     private HistoryPicker? picker;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<CornerCard, string> savedFiles = [];
 
@@ -45,7 +52,11 @@ public sealed class NaviApp : IDisposable
     public void Start()
     {
         tray = new TrayIcon(NaviPaths.AppName(Program.IsDev));
-        tray.Clicked += (_, at) => Toggle(() => ShowMenu(at));
+        tray.Clicked += (_, at) =>
+        {
+            if (recorder is not null) _ = StopRecording();
+            else Toggle(() => ShowMenu(at));
+        };
         clipboard = new ClipboardWatcher(inbox);
         hotKeys = new HotKeys();
         hotKeys.Pressed += (_, action) => OnHotKey(action);
@@ -58,6 +69,8 @@ public sealed class NaviApp : IDisposable
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => cards?.Warm());
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => HistoryPicker.Prefetch(inbox));
         ScreenGrabber.Warm();
+        ThreadPool.QueueUserWorkItem(_ => MediaWriter.Warm());
+        RecordSelfTest();
         ThreadPool.QueueUserWorkItem(_ => WindowList.Prefetch(WindowList.TopToBottom(ScreenCapture.VirtualScreen)));
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
         RegisterHotKeys();
@@ -69,6 +82,20 @@ public sealed class NaviApp : IDisposable
     public void Dispose()
     {
         settings.Changed -= OnSettingsChanged;
+        if (recorder is not null)
+        {
+            try
+            {
+                recorder.Stop().Wait(TimeSpan.FromSeconds(5));
+            }
+            catch (AggregateException error)
+            {
+                ErrorLog.Write(error);
+            }
+        }
+        prepared?.Cancel();
+        recordBar?.Close();
+        recordFrame?.Close();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged;
         ScreenGrabber.Reset();
         updater.Dispose();
@@ -116,6 +143,10 @@ public sealed class NaviApp : IDisposable
                 open?.CloseAll();
                 CaptureFullscreen();
                 break;
+            case NaviAction.Record:
+                open?.CloseAll();
+                ToggleRecording();
+                break;
             case NaviAction.OpenHistory:
                 open?.CloseAll();
                 ToggleHistory();
@@ -125,9 +156,10 @@ public sealed class NaviApp : IDisposable
         }
     }
 
-    private void CaptureArea()
+    private void CaptureArea(bool forRecording = false)
     {
         if (overlay is null || overlay.Active) return;
+        pickingForRecording = forRecording;
         var started = PressedAt();
         areaReturnTo = Native.ForegroundWindow();
         var screen = ScreenCapture.VirtualScreen;
@@ -144,12 +176,19 @@ public sealed class NaviApp : IDisposable
 
     private void OnAreaSelected(PixelRect rect)
     {
+        var back = areaReturnTo;
         ReturnFocus();
         if (area is not { } current) return;
         var (frozen, dim, origin) = current;
         area = null;
         dim.Dispose();
         var onScreen = new PixelRect(rect.X + origin.X, rect.Y + origin.Y, rect.Width, rect.Height);
+        if (pickingForRecording)
+        {
+            frozen.Dispose();
+            ShowRecordBar(onScreen, back);
+            return;
+        }
         _ = KeepAsync(frozen, rect, ScreenCapture.DisplayOf(onScreen), Timing.Now, "shot");
     }
 
@@ -161,6 +200,127 @@ public sealed class NaviApp : IDisposable
         area = null;
         dim.Dispose();
         frozen.Dispose();
+    }
+
+    [System.Diagnostics.Conditional("NAVI_DEV")]
+    private static void RecordSelfTest()
+    {
+        if (Environment.GetEnvironmentVariable("NAVI_RECORD_SELFTEST") != "1") return;
+        var path = Path.Combine(Path.GetTempPath(), "navi-selftest.mp4");
+        var recorder = ScreenRecorder.Start(ScreenCapture.DisplayUnderMouse, path);
+        _ = Task.Delay(3000).ContinueWith(async _ =>
+        {
+            try
+            {
+                var result = await recorder.Stop().ConfigureAwait(false);
+                ErrorLog.Write($"SELFTEST recorded {result.Duration} to {result.Path}, {new FileInfo(result.Path).Length} bytes, {result.Area}");
+            }
+#pragma warning disable CA1031
+            catch (Exception error)
+#pragma warning restore CA1031
+            {
+                ErrorLog.Write($"SELFTEST failed: {error.Message}");
+            }
+        }, TaskScheduler.Default);
+    }
+
+    private void ToggleRecording()
+    {
+        if (recorder is not null)
+        {
+            _ = StopRecording();
+            return;
+        }
+        if (recordBar is not null)
+        {
+            CloseRecordSetup();
+            return;
+        }
+        CaptureArea(forRecording: true);
+    }
+
+    private void ShowRecordBar(PixelRect area, IntPtr back)
+    {
+        recordArea = area;
+        recordReturnTo = back;
+        var display = ScreenCapture.DisplayOf(area);
+        prepared = ScreenRecorder.Prepare(area, NewRecordingPath());
+        recordFrame = new RecordFrame(area);
+        recordFrame.Show();
+        var bar = new RecordBar(area, display);
+        bar.Record += (_, _) => BeginRecording();
+        bar.Cancel += (_, _) => CloseRecordSetup();
+        bar.Stop += (_, _) => _ = StopRecording();
+        bar.Fullscreen += (_, _) =>
+        {
+            recordArea = display;
+            prepared?.Cancel();
+            prepared = ScreenRecorder.Prepare(display, NewRecordingPath());
+            recordFrame?.Move(display);
+            bar.SetArea(display);
+        };
+        recordBar = bar;
+        bar.Show();
+    }
+
+    private void CloseRecordSetup()
+    {
+        prepared?.Cancel();
+        prepared = null;
+        recordBar?.Close();
+        recordFrame?.Close();
+        recordBar = null;
+        recordFrame = null;
+        if (recordReturnTo != IntPtr.Zero) Native.BringToFront(recordReturnTo);
+        recordReturnTo = IntPtr.Zero;
+    }
+
+    private void BeginRecording()
+    {
+        if (recorder is not null || recordBar is null) return;
+        var started = recorder = prepared ?? ScreenRecorder.Prepare(recordArea, NewRecordingPath());
+        prepared = null;
+        started.Go();
+        recordBar.ShowRecording(() => started.Elapsed);
+        recordFrame?.ShowRecording();
+        tray?.SetRecording(true);
+        if (recordReturnTo != IntPtr.Zero) Native.BringToFront(recordReturnTo);
+    }
+
+    private static string NewRecordingPath()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "Navi");
+        Directory.CreateDirectory(folder);
+        return Path.Combine(folder, $"{Guid.NewGuid():N}.mp4");
+    }
+
+    private async Task StopRecording()
+    {
+        var current = recorder;
+        if (current is null) return;
+        recorder = null;
+        recordBar?.Close();
+        recordFrame?.Close();
+        recordBar = null;
+        recordFrame = null;
+        tray?.SetRecording(false);
+        try
+        {
+            var result = await current.Stop().ConfigureAwait(true);
+            var item = inbox.MoveFileIn(result.Path, "mp4", CaptureKind.Recording);
+            var thumb = result.Thumbnail;
+            var thumbnail = System.Windows.Media.Imaging.BitmapSource.Create(thumb.Width, thumb.Height, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, thumb.Pixels, thumb.Width * 4);
+            thumbnail.Freeze();
+            if (item is not null) HistoryPicker.Remember(item.Id, thumbnail);
+            var video = item is null ? result.Path : inbox.FilePath(item);
+            cards?.Show(new CardShot(Task.FromResult(Array.Empty<byte>()), thumbnail, DateTimeOffset.Now, ScreenCapture.DisplayOf(result.Area), video, result.Duration) { InboxId = item?.Id });
+        }
+#pragma warning disable CA1031
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            ErrorLog.Write(error);
+        }
     }
 
     private void ReturnFocus()
@@ -272,7 +432,18 @@ public sealed class NaviApp : IDisposable
     private void CopyCard(CornerCard card)
     {
         if (hotKeys is null) return;
-        ClipboardShot.FromPng(card.Shot.Png.Result).Set(hotKeys.Handle);
+        if (card.Shot.VideoPath is { } video)
+        {
+            var files = new System.Collections.Specialized.StringCollection { video };
+            var data = new DataObject();
+            data.SetFileDropList(files);
+            data.SetData("Navi.Own", new MemoryStream([1]));
+            Clipboard.SetDataObject(data, copy: true);
+        }
+        else
+        {
+            ClipboardShot.FromPng(card.Shot.Png.Result).Set(hotKeys.Handle);
+        }
         if (card.Shot.InboxId is { } id) inbox.Touch(id);
         card.ShowCopied();
         if (!System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.LeftAlt) && !System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.RightAlt)) cards?.Close(card);
@@ -289,8 +460,10 @@ public sealed class NaviApp : IDisposable
         try
         {
             Directory.CreateDirectory(folder);
-            var path = CaptureFiles.UniquePath(folder, CaptureFiles.FileName(card.Shot.CreatedAt.ToLocalTime(), "png"), File.Exists);
-            File.WriteAllBytes(path, card.Shot.Png.Result);
+            var video = card.Shot.VideoPath;
+            var path = CaptureFiles.UniquePath(folder, CaptureFiles.FileName(card.Shot.CreatedAt.ToLocalTime(), video is null ? "png" : "mp4"), File.Exists);
+            if (video is null) File.WriteAllBytes(path, card.Shot.Png.Result);
+            else File.Copy(video, path);
             savedFiles.AddOrUpdate(card, path);
             if (close) cards?.Close(card);
             return path;
@@ -333,7 +506,7 @@ public sealed class NaviApp : IDisposable
 
     private void ShowMenu(System.Drawing.Point at)
     {
-        var state = new MenuState(settings.Current.ShortcutStyle, IsRecording: false, HasPins: false);
+        var state = new MenuState(settings.Current.ShortcutStyle, IsRecording: recorder is not null, HasPins: false, HasCards: cards?.HasCards ?? false);
         var menu = new MenuPanel(NaviMenuModel.Build(state), Built.Contains, Run);
         Present(menu, at);
     }
@@ -362,10 +535,14 @@ public sealed class NaviApp : IDisposable
         switch (command)
         {
             case MenuCommand.CaptureArea:
-                AfterMenuCloses(CaptureArea);
+                AfterMenuCloses(() => CaptureArea());
                 break;
             case MenuCommand.CaptureFullscreen:
                 AfterMenuCloses(CaptureFullscreen);
+                break;
+            case MenuCommand.RecordScreen:
+            case MenuCommand.StopRecording:
+                AfterMenuCloses(ToggleRecording);
                 break;
             case MenuCommand.CloseAllCards:
                 cards?.CloseAll();
