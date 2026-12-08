@@ -9,7 +9,7 @@ namespace Navi.App;
 public sealed class NaviApp : IDisposable
 {
     private static readonly HashSet<MenuCommand> Built =
-        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
+        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.SelfTimer, MenuCommand.Timer3, MenuCommand.Timer5, MenuCommand.Timer10, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
 
     private static readonly HashSet<NaviAction> BuiltKeys =
         [NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
@@ -32,6 +32,7 @@ public sealed class NaviApp : IDisposable
     private PinBoard? pins;
     private IntPtr areaReturnTo;
     private bool pickingForRecording;
+    private int selfTimer;
     private ScreenRecorder? recorder;
     private ScreenRecorder? prepared;
     private RecordBar? recordBar;
@@ -159,10 +160,11 @@ public sealed class NaviApp : IDisposable
         }
     }
 
-    private void CaptureArea(bool forRecording = false)
+    private void CaptureArea(bool forRecording = false, int timer = 0)
     {
         if (overlay is null || overlay.Active) return;
         pickingForRecording = forRecording;
+        selfTimer = timer;
         var started = PressedAt();
         areaReturnTo = Native.ForegroundWindow();
         var screen = ScreenCapture.VirtualScreen;
@@ -190,6 +192,12 @@ public sealed class NaviApp : IDisposable
         {
             frozen.Dispose();
             ShowRecordBar(onScreen, back);
+            return;
+        }
+        if (selfTimer > 0)
+        {
+            frozen.Dispose();
+            _ = TimedShot(onScreen, selfTimer);
             return;
         }
         _ = KeepAsync(frozen, rect, ScreenCapture.DisplayOf(onScreen), Timing.Now, "shot");
@@ -335,6 +343,14 @@ public sealed class NaviApp : IDisposable
         {
             ErrorLog.Write(error);
         }
+    }
+
+    private async Task TimedShot(PixelRect area, int seconds)
+    {
+        var display = ScreenCapture.DisplayOf(area);
+        await Countdown.Run(seconds, display).ConfigureAwait(true);
+        var frame = Frame.Grab(area);
+        await KeepAsync(frame, new PixelRect(0, 0, area.Width, area.Height), display, Timing.Now, "timer").ConfigureAwait(true);
     }
 
     private void ReturnFocus()
@@ -561,6 +577,15 @@ public sealed class NaviApp : IDisposable
                 break;
             case MenuCommand.CaptureFullscreen:
                 AfterMenuCloses(CaptureFullscreen);
+                break;
+            case MenuCommand.Timer3:
+                AfterMenuCloses(() => CaptureArea(timer: 3));
+                break;
+            case MenuCommand.Timer5:
+                AfterMenuCloses(() => CaptureArea(timer: 5));
+                break;
+            case MenuCommand.Timer10:
+                AfterMenuCloses(() => CaptureArea(timer: 10));
                 break;
             case MenuCommand.RecordScreen:
             case MenuCommand.StopRecording:
