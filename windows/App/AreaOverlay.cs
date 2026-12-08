@@ -69,6 +69,28 @@ public sealed class AreaOverlay : Forms.Form
 
     public bool Active => frozen is not null;
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool PickWindows { get; set; } = true;
+
+    public void SetWindowMode(bool on)
+    {
+        if (start is not null) return;
+        windowMode = on;
+        Cursor = windowMode ? Forms.Cursors.Hand : Forms.Cursors.Cross;
+        Invalidate();
+    }
+
+    public void SetPickWindows(bool on)
+    {
+        PickWindows = on;
+        if (!on)
+        {
+            SetWindowMode(false);
+            HideHighlight();
+        }
+        Invalidate();
+    }
+
     public void Begin(Frame frozen, Frame dim, PixelRect screen, IReadOnlyList<OnScreenWindow> windows, long started)
     {
         this.frozen = frozen ?? throw new ArgumentNullException(nameof(frozen));
@@ -78,6 +100,7 @@ public sealed class AreaOverlay : Forms.Form
         this.started = started;
         start = null;
         windowMode = false;
+        PickWindows = true;
         Cursor = Forms.Cursors.Cross;
         magnifierSide = null;
         labelDrawn = Rectangle.Empty;
@@ -128,7 +151,7 @@ public sealed class AreaOverlay : Forms.Form
     {
         ArgumentNullException.ThrowIfNull(e);
         if (e.KeyCode == Forms.Keys.Escape) Cancel();
-        if (e.KeyCode == Forms.Keys.Space && start is null)
+        if (e.KeyCode == Forms.Keys.Space && start is null && PickWindows)
         {
             windowMode = !windowMode;
             Cursor = windowMode ? Forms.Cursors.Hand : Forms.Cursors.Cross;
@@ -170,7 +193,7 @@ public sealed class AreaOverlay : Forms.Form
                 InvalidateGuides(before);
                 InvalidateGuides(mouse);
             }
-            Hover(WindowPick.At(windows, mouse.X, mouse.Y));
+            Hover(PickWindows ? WindowPick.At(windows, mouse.X, mouse.Y) : null);
         }
         InvalidateMagnifier();
         base.OnMouseMove(e);
@@ -186,7 +209,7 @@ public sealed class AreaOverlay : Forms.Form
         PixelRect rect;
         if (windowMode || !Selection.IsDrag(from.X, from.Y, e.X, e.Y))
         {
-            var picked = WindowPick.At(windows, e.X, e.Y);
+            var picked = PickWindows ? WindowPick.At(windows, e.X, e.Y) : null;
             if (picked is null)
             {
                 Invalidate();

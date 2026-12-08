@@ -9,10 +9,10 @@ namespace Navi.App;
 public sealed class NaviApp : IDisposable
 {
     private static readonly HashSet<MenuCommand> Built =
-        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.CaptureText, MenuCommand.SelfTimer, MenuCommand.Timer3, MenuCommand.Timer5, MenuCommand.Timer10, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
+        [MenuCommand.AllInOne, MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.CaptureText, MenuCommand.SelfTimer, MenuCommand.Timer3, MenuCommand.Timer5, MenuCommand.Timer10, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
 
     private static readonly HashSet<NaviAction> BuiltKeys =
-        [NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.CaptureText, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
+        [NaviAction.AllInOne, NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.CaptureText, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
 
     private static readonly TimeSpan MenuFade = TimeSpan.FromMilliseconds(150);
 
@@ -33,6 +33,7 @@ public sealed class NaviApp : IDisposable
     private IntPtr areaReturnTo;
     private bool pickingForRecording;
     private bool pickingForText;
+    private AllInOneBar? aioBar;
     private int selfTimer;
     private ScreenRecorder? recorder;
     private ScreenRecorder? prepared;
@@ -148,6 +149,10 @@ public sealed class NaviApp : IDisposable
                 open?.CloseAll();
                 CaptureFullscreen();
                 break;
+            case NaviAction.AllInOne:
+                open?.CloseAll();
+                CaptureAllInOne();
+                break;
             case NaviAction.CaptureText:
                 open?.CloseAll();
                 CaptureArea(forText: true);
@@ -187,6 +192,8 @@ public sealed class NaviApp : IDisposable
 
     private void OnAreaSelected(PixelRect rect)
     {
+        if (aioBar is not null) selfTimer = aioBar.Timer;
+        CloseAllInOne();
         var back = areaReturnTo;
         ReturnFocus();
         if (area is not { } current) return;
@@ -216,6 +223,7 @@ public sealed class NaviApp : IDisposable
 
     private void OnAreaCancelled()
     {
+        CloseAllInOne();
         ReturnFocus();
         if (area is not { } current) return;
         var (frozen, dim, _) = current;
@@ -420,6 +428,45 @@ public sealed class NaviApp : IDisposable
         await Countdown.Run(seconds, display).ConfigureAwait(true);
         var frame = Frame.Grab(area);
         await KeepAsync(frame, new PixelRect(0, 0, area.Width, area.Height), display, Timing.Now, "timer").ConfigureAwait(true);
+    }
+
+    private void CaptureAllInOne()
+    {
+        if (overlay is null || overlay.Active) return;
+        CaptureArea();
+        if (!overlay.Active) return;
+        var bar = new AllInOneBar(ScreenCapture.DisplayUnderMouse);
+        bar.ModeChanged += (_, mode) =>
+        {
+            pickingForText = mode == AllInOneMode.Text;
+            pickingForRecording = mode == AllInOneMode.Record;
+            overlay.SetPickWindows(mode != AllInOneMode.Text);
+            overlay.SetWindowMode(mode == AllInOneMode.Window);
+        };
+        bar.Fullscreen += (_, _) =>
+        {
+            var timer = bar.Timer;
+            overlay.Cancel();
+            _ = TimedFullscreen(timer);
+        };
+        bar.Cancel += (_, _) => overlay.Cancel();
+        aioBar = bar;
+        bar.Show();
+    }
+
+    private void CloseAllInOne()
+    {
+        aioBar?.Close();
+        aioBar = null;
+    }
+
+    private async Task TimedFullscreen(int seconds)
+    {
+        var display = ScreenCapture.DisplayUnderMouse;
+        if (seconds > 0) await Countdown.Run(seconds, display).ConfigureAwait(true);
+        else await Task.Delay(120).ConfigureAwait(true);
+        var frame = Frame.Grab(display);
+        await KeepAsync(frame, new PixelRect(0, 0, display.Width, display.Height), display, Timing.Now, "fullscreen").ConfigureAwait(true);
     }
 
     private void ReturnFocus()
@@ -646,6 +693,9 @@ public sealed class NaviApp : IDisposable
                 break;
             case MenuCommand.CaptureFullscreen:
                 AfterMenuCloses(CaptureFullscreen);
+                break;
+            case MenuCommand.AllInOne:
+                AfterMenuCloses(CaptureAllInOne);
                 break;
             case MenuCommand.CaptureText:
                 AfterMenuCloses(() => CaptureArea(forText: true));
