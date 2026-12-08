@@ -346,6 +346,7 @@ internal static partial class Native
 
     public static void HideFromCapture(IntPtr hWnd)
     {
+        if (Program.IsDev && Environment.GetEnvironmentVariable("NAVI_SHOW_IN_CAPTURE") == "1") return;
         if (!SetWindowDisplayAffinity(hWnd, 0x11)) ErrorLog.Write($"Could not hide a window from capture (error {Marshal.GetLastPInvokeError()})");
     }
 }

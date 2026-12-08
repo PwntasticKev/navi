@@ -77,9 +77,10 @@ public sealed class RecordBar : Window
     private PixelRect display;
     private Func<TimeSpan>? elapsed;
 
-    public RecordBar(PixelRect area, PixelRect display)
+    public RecordBar(PixelRect area, PixelRect display, bool microphone)
     {
         this.display = display;
+        Microphone = microphone;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
@@ -124,9 +125,13 @@ public sealed class RecordBar : Window
 
     public event EventHandler? Fullscreen;
 
+    public event EventHandler? MicrophoneToggled;
+
+    public bool Microphone { get; set; }
+
     public static string Duration(TimeSpan time) => $"{(int)time.TotalMinutes}:{time.Seconds:00}";
 
-    public void SetArea(PixelRect area) => size.Text = $"{area.Width} × {area.Height}";
+    public void SetArea(PixelRect area) => size.Text = $"{Math.Max(2, area.Width & ~1)} × {Math.Max(2, area.Height & ~1)}";
 
     public void ShowRecording(Func<TimeSpan> time)
     {
@@ -173,6 +178,12 @@ public sealed class RecordBar : Window
     private void ShowReady()
     {
         row.Children.Clear();
+        row.Children.Add(Button(Microphone ? "Mic On" : "Mic Off", Microphone ? NaviTheme.Accent : ItemFill, Microphone ? Brushes.White : NaviTheme.Text, () =>
+        {
+            Microphone = !Microphone;
+            ShowReady();
+            MicrophoneToggled?.Invoke(this, EventArgs.Empty);
+        }));
         row.Children.Add(Button("Fullscreen", ItemFill, NaviTheme.Text, () => Fullscreen?.Invoke(this, EventArgs.Empty)));
         row.Children.Add(size);
         row.Children.Add(Button("● Record", Red, Brushes.White, () => Record?.Invoke(this, EventArgs.Empty)));

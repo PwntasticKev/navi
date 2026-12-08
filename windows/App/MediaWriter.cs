@@ -19,19 +19,29 @@ public sealed unsafe partial class MediaWriter : IDisposable
     private static readonly Guid DefaultStride = new("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
     private static readonly Guid HardwareTransforms = new("a634a91c-822b-41b9-a494-4de4643612b0");
     private static readonly Guid DisableThrottling = new("08b845d8-2b74-4afe-9d53-be16d2d5ae4f");
+    private static readonly Guid Audio = new("73647561-0000-0010-8000-00aa00389b71");
+    private static readonly Guid Aac = new("00001610-0000-0010-8000-00aa00389b71");
+    private static readonly Guid Pcm = new("00000001-0000-0010-8000-00aa00389b71");
+    private static readonly Guid AudioChannels = new("37e48bf5-645e-4c5b-89de-ada9e29b696a");
+    private static readonly Guid AudioRate = new("5faeeae7-0290-4c31-9e8a-c534f68d9dba");
+    private static readonly Guid AudioBits = new("f2deb57f-40fa-4764-aa33-ed4f2d1ff669");
+    private static readonly Guid AudioBytesPerSecond = new("1aab75c8-cfef-451c-ab95-ac034b8e1731");
+    private static readonly Guid AudioBlockAlign = new("322de230-9eeb-43bd-ab7a-ff412251541d");
 
     private static int started;
 
     private IntPtr writer;
     private readonly uint stream;
+    private readonly uint? audioStream;
     private readonly int width;
     private readonly int height;
     private readonly long frameTicks;
 
-    private MediaWriter(IntPtr writer, uint stream, int width, int height, int fps)
+    private MediaWriter(IntPtr writer, uint stream, uint? audioStream, int width, int height, int fps)
     {
         this.writer = writer;
         this.stream = stream;
+        this.audioStream = audioStream;
         this.width = width;
         this.height = height;
         frameTicks = TicksPerSecond / fps;
@@ -42,7 +52,9 @@ public sealed unsafe partial class MediaWriter : IDisposable
         if (Interlocked.Exchange(ref started, 1) == 0 && MFStartup(0x00020070, 0) < 0) Volatile.Write(ref started, 0);
     }
 
-    public static MediaWriter Create(string path, int width, int height, int fps)
+    public bool HasAudio => audioStream is not null;
+
+    public static MediaWriter Create(string path, int width, int height, int fps, bool withAudio = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (Interlocked.Exchange(ref started, 1) == 0) Check(MFStartup(0x00020070, 0), "MFStartup");
@@ -74,8 +86,9 @@ public sealed unsafe partial class MediaWriter : IDisposable
             SetUInt64(input, PixelAspect, (1UL << 32) | 1);
             SetUInt32(input, DefaultStride, (uint)(width * 4));
             Check(((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, IntPtr, int>)Method(writer, 4))(writer, stream, input, IntPtr.Zero), "SetInputMediaType");
+            uint? audio = withAudio ? AddAudio(writer) : null;
             Check(((delegate* unmanaged[Stdcall]<IntPtr, int>)Method(writer, 5))(writer), "BeginWriting");
-            var made = new MediaWriter(writer, stream, width, height, fps);
+            var made = new MediaWriter(writer, stream, audio, width, height, fps);
             writer = IntPtr.Zero;
             return made;
         }
@@ -119,6 +132,34 @@ public sealed unsafe partial class MediaWriter : IDisposable
         }
     }
 
+    public void WriteAudio(ReadOnlySpan<short> pcm, long time)
+    {
+        if (audioStream is not { } index || pcm.IsEmpty) return;
+        var length = (uint)(pcm.Length * 2);
+        IntPtr buffer = IntPtr.Zero, sample = IntPtr.Zero;
+        try
+        {
+            Check(MFCreateMemoryBuffer(length, &buffer), "MFCreateMemoryBuffer");
+            byte* target;
+            uint max, current;
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, byte**, uint*, uint*, int>)Method(buffer, 3))(buffer, &target, &max, &current), "Lock");
+            MemoryMarshal.AsBytes(pcm).CopyTo(new Span<byte>(target, (int)length));
+            ((delegate* unmanaged[Stdcall]<IntPtr, int>)Method(buffer, 4))(buffer);
+            ((delegate* unmanaged[Stdcall]<IntPtr, uint, int>)Method(buffer, 6))(buffer, length);
+            Check(MFCreateSample(&sample), "MFCreateSample");
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int>)Method(sample, 42))(sample, buffer), "AddBuffer");
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, long, int>)Method(sample, 36))(sample, time), "SetSampleTime");
+            var duration = pcm.Length / AudioCapture.Channels * TicksPerSecond / AudioCapture.SampleRate;
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, long, int>)Method(sample, 38))(sample, duration), "SetSampleDuration");
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, int>)Method(writer, 6))(writer, index, sample), "WriteSample");
+        }
+        finally
+        {
+            Release(ref sample);
+            Release(ref buffer);
+        }
+    }
+
     public void Finish()
     {
         if (writer == IntPtr.Zero) return;
@@ -126,6 +167,43 @@ public sealed unsafe partial class MediaWriter : IDisposable
     }
 
     public void Dispose() => Release(ref writer);
+
+    private static uint? AddAudio(IntPtr writer)
+    {
+        IntPtr output = IntPtr.Zero, input = IntPtr.Zero;
+        try
+        {
+            Check(MFCreateMediaType(&output), "MFCreateMediaType");
+            SetGuid(output, MajorType, Audio);
+            SetGuid(output, Subtype, Aac);
+            SetUInt32(output, AudioBits, 16);
+            SetUInt32(output, AudioRate, AudioCapture.SampleRate);
+            SetUInt32(output, AudioChannels, AudioCapture.Channels);
+            SetUInt32(output, AudioBytesPerSecond, 24000);
+            uint index;
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint*, int>)Method(writer, 3))(writer, output, &index), "AddStream audio");
+            Check(MFCreateMediaType(&input), "MFCreateMediaType");
+            SetGuid(input, MajorType, Audio);
+            SetGuid(input, Subtype, Pcm);
+            SetUInt32(input, AudioBits, 16);
+            SetUInt32(input, AudioRate, AudioCapture.SampleRate);
+            SetUInt32(input, AudioChannels, AudioCapture.Channels);
+            SetUInt32(input, AudioBlockAlign, AudioCapture.Channels * 2);
+            SetUInt32(input, AudioBytesPerSecond, AudioCapture.SampleRate * AudioCapture.Channels * 2);
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, IntPtr, int>)Method(writer, 4))(writer, index, input, IntPtr.Zero), "SetInputMediaType audio");
+            return index;
+        }
+        catch (InvalidOperationException error)
+        {
+            ErrorLog.Write($"Recording without sound: {error.Message}");
+            return null;
+        }
+        finally
+        {
+            Release(ref input);
+            Release(ref output);
+        }
+    }
 
     private static uint Bitrate(int width, int height, int fps) =>
         (uint)Math.Clamp((long)width * height * fps / 6, 2_000_000, 40_000_000);

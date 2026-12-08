@@ -207,11 +207,13 @@ public sealed class NaviApp : IDisposable
     {
         if (Environment.GetEnvironmentVariable("NAVI_RECORD_SELFTEST") != "1") return;
         var path = Path.Combine(Path.GetTempPath(), "navi-selftest.mp4");
-        var recorder = ScreenRecorder.Start(ScreenCapture.DisplayUnderMouse, path);
-        _ = Task.Delay(3000).ContinueWith(async _ =>
+        var recorder = ScreenRecorder.Prepare(ScreenCapture.DisplayUnderMouse, path);
+        _ = Task.Delay(9000).ContinueWith(async _ =>
         {
             try
             {
+                recorder.Go();
+                await Task.Delay(3000).ConfigureAwait(false);
                 var result = await recorder.Stop().ConfigureAwait(false);
                 ErrorLog.Write($"SELFTEST recorded {result.Duration} to {result.Path}, {new FileInfo(result.Path).Length} bytes, {result.Area}");
             }
@@ -244,10 +246,16 @@ public sealed class NaviApp : IDisposable
         recordArea = area;
         recordReturnTo = back;
         var display = ScreenCapture.DisplayOf(area);
-        prepared = ScreenRecorder.Prepare(area, NewRecordingPath());
+        prepared = PrepareRecorder(area);
         recordFrame = new RecordFrame(area);
         recordFrame.Show();
-        var bar = new RecordBar(area, display);
+        var bar = new RecordBar(area, display, settings.Current.RecordMicrophone);
+        bar.MicrophoneToggled += (_, _) =>
+        {
+            settings.Update(s => s with { RecordMicrophone = bar.Microphone });
+            prepared?.Cancel();
+            prepared = PrepareRecorder(recordArea);
+        };
         bar.Record += (_, _) => BeginRecording();
         bar.Cancel += (_, _) => CloseRecordSetup();
         bar.Stop += (_, _) => _ = StopRecording();
@@ -255,7 +263,7 @@ public sealed class NaviApp : IDisposable
         {
             recordArea = display;
             prepared?.Cancel();
-            prepared = ScreenRecorder.Prepare(display, NewRecordingPath());
+            prepared = PrepareRecorder(display);
             recordFrame?.Move(display);
             bar.SetArea(display);
         };
@@ -278,7 +286,7 @@ public sealed class NaviApp : IDisposable
     private void BeginRecording()
     {
         if (recorder is not null || recordBar is null) return;
-        var started = recorder = prepared ?? ScreenRecorder.Prepare(recordArea, NewRecordingPath());
+        var started = recorder = prepared ?? PrepareRecorder(recordArea);
         prepared = null;
         started.Go();
         recordBar.ShowRecording(() => started.Elapsed);
@@ -286,6 +294,9 @@ public sealed class NaviApp : IDisposable
         tray?.SetRecording(true);
         if (recordReturnTo != IntPtr.Zero) Native.BringToFront(recordReturnTo);
     }
+
+    private ScreenRecorder PrepareRecorder(PixelRect area) =>
+        ScreenRecorder.Prepare(area, NewRecordingPath(), settings.Current.RecordComputerAudio, settings.Current.RecordMicrophone);
 
     private static string NewRecordingPath()
     {
