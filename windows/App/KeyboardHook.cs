@@ -7,20 +7,29 @@ namespace Navi.App;
 public sealed class KeyboardHook : IDisposable
 {
     private const uint InjectedFlag = 0x10;
+    private const uint WmApply = 0x8001;
 
     private static KeyboardHook? active;
 
     private readonly Dispatcher dispatcher;
     private readonly HashSet<uint> swallowed = [];
-    private List<(NaviAction Action, KeyModifiers Modifiers, uint VirtualKey)> keys = [];
+    private readonly Thread thread;
+    private readonly ManualResetEventSlim ready = new();
+    private volatile List<(NaviAction Action, KeyModifiers Modifiers, uint VirtualKey)> keys = [];
+    private uint threadId;
     private IntPtr handle;
 
     public KeyboardHook(Dispatcher dispatcher)
     {
         this.dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        thread = new Thread(Run) { IsBackground = true, Name = "Navi keyboard hook", Priority = ThreadPriority.Highest };
+        thread.Start();
+        ready.Wait();
     }
 
     public event EventHandler<NaviAction>? Pressed;
+
+    public static long LastPressedAt { get; private set; }
 
     public void Set(IEnumerable<(NaviAction Action, Shortcut Shortcut)> shortcuts)
     {
@@ -32,12 +41,35 @@ public sealed class KeyboardHook : IDisposable
             else ErrorLog.Write($"No virtual key for {shortcut.Display}");
         }
         keys = next;
+        Native.PostThreadMessage(threadId, WmApply, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    public void Dispose()
+    {
+        keys = [];
+        Native.PostThreadMessage(threadId, Native.WmQuit, IntPtr.Zero, IntPtr.Zero);
+        thread.Join(TimeSpan.FromSeconds(1));
+        ready.Dispose();
+    }
+
+    private void Run()
+    {
+        threadId = Native.GetCurrentThreadId();
+        Native.PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
+        ready.Set();
+        while (Native.GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
+        {
+            if (message.Message == WmApply) Apply();
+        }
+        Uninstall();
+    }
+
+    private void Apply()
+    {
         swallowed.Clear();
         if (keys.Count == 0) Uninstall();
         else Install();
     }
-
-    public void Dispose() => Uninstall();
 
     private unsafe void Install()
     {
@@ -60,15 +92,14 @@ public sealed class KeyboardHook : IDisposable
     }
 
     [UnmanagedCallersOnly]
-    private static IntPtr Callback(int code, IntPtr message, IntPtr data)
+    private static unsafe IntPtr Callback(int code, IntPtr message, IntPtr data)
     {
         var hook = active;
         if (code >= 0 && hook is not null)
         {
             try
             {
-                var info = Marshal.PtrToStructure<Native.KeyboardHookData>(data);
-                if (hook.Handle(message.ToInt32(), info)) return 1;
+                if (hook.Handle(message.ToInt32(), *(Native.KeyboardHookData*)data)) return 1;
             }
 #pragma warning disable CA1031
             catch (Exception error)
@@ -94,16 +125,19 @@ public sealed class KeyboardHook : IDisposable
         if (!down && !up) return false;
         var vk = info.VirtualKey;
         if (up && swallowed.Remove(vk)) return true;
+        var current = keys;
+        if (current.Count == 0) return false;
         var held = HeldModifiers();
-        foreach (var (action, modifiers, key) in keys)
+        foreach (var (action, modifiers, key) in current)
         {
             if (key != vk || modifiers != held) continue;
             if (down)
             {
                 if (!swallowed.Add(vk)) return true;
             }
+            LastPressedAt = Timing.Now;
             if (held.HasFlag(KeyModifiers.Win)) Native.TapMaskKey();
-            dispatcher.BeginInvoke(() => Pressed?.Invoke(this, action));
+            dispatcher.BeginInvoke(DispatcherPriority.Send, () => Pressed?.Invoke(this, action));
             return true;
         }
         return false;

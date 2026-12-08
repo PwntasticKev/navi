@@ -24,6 +24,7 @@ public sealed class NaviApp : IDisposable
     private NaviPopup? open;
     private SettingsWindow? settingsWindow;
     private AreaOverlay? overlay;
+    private (Frame Frozen, Frame Dim)? area;
 
     public NaviApp(Application application)
     {
@@ -42,6 +43,9 @@ public sealed class NaviApp : IDisposable
         hotKeys.Pressed += (_, action) => OnHotKey(action);
         keyboardHook = new KeyboardHook(application.Dispatcher);
         keyboardHook.Pressed += (_, action) => OnHotKey(action);
+        overlay = new AreaOverlay();
+        overlay.Selected += (_, rect) => OnAreaSelected(rect);
+        overlay.Cancelled += (_, _) => OnAreaCancelled();
         RegisterHotKeys();
         StartupRegistration.Apply(settings.Current.StartWithWindows);
         settings.Changed += OnSettingsChanged;
@@ -54,7 +58,8 @@ public sealed class NaviApp : IDisposable
         updater.Dispose();
         open?.Close();
         settingsWindow?.Close();
-        overlay?.Close();
+        overlay?.Dispose();
+        OnAreaCancelled();
         keyboardHook?.Dispose();
         hotKeys?.Dispose();
         tray?.Dispose();
@@ -97,37 +102,81 @@ public sealed class NaviApp : IDisposable
 
     private void CaptureArea()
     {
-        if (overlay is not null) return;
+        if (overlay is null || overlay.Active) return;
+        var started = PressedAt();
         var screen = ScreenCapture.VirtualScreen;
-        var frozen = ScreenCapture.Grab(screen);
-        var next = new AreaOverlay(frozen, screen);
-        next.Selected += (_, rect) =>
-        {
-            using var shot = ScreenCapture.Crop(frozen, rect);
-            Keep(shot);
-        };
-        next.FormClosed += (_, _) =>
-        {
-            if (overlay == next) overlay = null;
-            next.Dispose();
-            frozen.Dispose();
-        };
-        overlay = next;
-        next.Show();
+        var frozen = Frame.Grab(screen);
+        Timing.Log("select → frozen", started);
+        var dim = frozen.Dimmed(AreaOverlay.DimKeep);
+        Timing.Log("select → dimmed", started);
+        area = (frozen, dim);
+        overlay.Begin(frozen, dim, screen, started);
+    }
+
+    private void OnAreaSelected(PixelRect rect)
+    {
+        if (area is not { } current) return;
+        var (frozen, dim) = current;
+        area = null;
+        dim.Dispose();
+        _ = KeepAsync(frozen, rect, Timing.Now, "shot");
+    }
+
+    private void OnAreaCancelled()
+    {
+        if (area is not { } current) return;
+        var (frozen, dim) = current;
+        area = null;
+        dim.Dispose();
+        frozen.Dispose();
     }
 
     private void CaptureFullscreen()
     {
-        if (overlay is not null) return;
-        using var shot = ScreenCapture.Grab(ScreenCapture.DisplayUnderMouse);
-        Keep(shot);
+        if (overlay is null || overlay.Active) return;
+        var started = PressedAt();
+        var display = ScreenCapture.DisplayUnderMouse;
+        var frame = Frame.Grab(display);
+        Timing.Log("fullscreen → grabbed", started);
+        _ = KeepAsync(frame, new PixelRect(0, 0, display.Width, display.Height), started, "fullscreen");
     }
 
-    private void Keep(System.Drawing.Bitmap shot)
+    private static long PressedAt()
     {
-        var png = ScreenCapture.Png(shot);
-        inbox.AddFile(png, "png", CaptureKind.Screenshot, deduplicate: false);
-        if (settings.Current.CopyToClipboard) ScreenCapture.CopyToClipboard(shot, png);
+        var at = KeyboardHook.LastPressedAt;
+        var now = Timing.Now;
+        return at != 0 && now - at < System.Diagnostics.Stopwatch.Frequency ? at : now;
+    }
+
+    private async Task KeepAsync(Frame frame, PixelRect rect, long started, string label)
+    {
+        try
+        {
+            var copy = settings.Current.CopyToClipboard;
+            var (png, clip) = await Task.Run(() =>
+            {
+                var png = frame.Png(rect);
+                return (png, copy ? ClipboardShot.Prepare(frame, rect, png) : null);
+            }).ConfigureAwait(true);
+            Timing.Log($"{label} → png", started);
+            if (clip is not null && hotKeys is not null)
+            {
+                clip.Set(hotKeys.Handle);
+                Timing.Log($"{label} → clipboard", started);
+            }
+            inbox.AddFile(png, "png", CaptureKind.Screenshot, deduplicate: false);
+            Timing.Log($"{label} → saved", started);
+        }
+#pragma warning disable CA1031
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            ErrorLog.Write(error);
+        }
+        finally
+        {
+            frame.Dispose();
+        }
     }
 
     private static void AfterMenuCloses(Action action)

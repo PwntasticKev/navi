@@ -84,7 +84,7 @@ internal static partial class Native
     private static partial uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr processId);
 
     [LibraryImport("kernel32.dll")]
-    private static partial uint GetCurrentThreadId();
+    public static partial uint GetCurrentThreadId();
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -138,11 +138,152 @@ internal static partial class Native
         if (result != 0) ErrorLog.Write($"DwmSetWindowAttribute failed with {result}");
     }
 
+    public static void Place(IntPtr hWnd, int x, int y, int width, int height)
+    {
+        if (!SetWindowPos(hWnd, new IntPtr(-1), x, y, width, height, SwpNoActivate))
+        {
+            ErrorLog.Write($"SetWindowPos failed with error {Marshal.GetLastPInvokeError()}");
+        }
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetWindowRect(IntPtr hWnd, out WindowRect rect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WindowRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     public static void MoveWindow(IntPtr hWnd, int x, int y)
     {
         if (!SetWindowPos(hWnd, IntPtr.Zero, x, y, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate))
         {
             ErrorLog.Write($"SetWindowPos failed with error {Marshal.GetLastPInvokeError()}");
         }
+    }
+
+    public const uint WmQuit = 0x0012;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Msg
+    {
+        public IntPtr Window;
+        public uint Message;
+        public IntPtr WParam;
+        public IntPtr LParam;
+        public uint Time;
+        public int X;
+        public int Y;
+    }
+
+    [LibraryImport("user32.dll", EntryPoint = "GetMessageW")]
+    public static partial int GetMessage(out Msg message, IntPtr hWnd, uint filterMin, uint filterMax);
+
+    [LibraryImport("user32.dll", EntryPoint = "PeekMessageW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool PeekMessage(out Msg message, IntPtr hWnd, uint filterMin, uint filterMax, uint remove);
+
+    [LibraryImport("user32.dll", EntryPoint = "PostThreadMessageW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool PostThreadMessage(uint threadId, uint message, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BitmapInfoHeader
+    {
+        public uint Size;
+        public int Width;
+        public int Height;
+        public ushort Planes;
+        public ushort BitCount;
+        public uint Compression;
+        public uint SizeImage;
+        public int XPelsPerMeter;
+        public int YPelsPerMeter;
+        public uint ClrUsed;
+        public uint ClrImportant;
+    }
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    public static partial IntPtr CreateDIBSection(IntPtr dc, in BitmapInfoHeader info, uint usage, out IntPtr bits, IntPtr section, uint offset);
+
+    [LibraryImport("gdi32.dll")]
+    public static partial IntPtr CreateCompatibleDC(IntPtr dc);
+
+    [LibraryImport("gdi32.dll")]
+    public static partial IntPtr SelectObject(IntPtr dc, IntPtr gdiObject);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool DeleteObject(IntPtr gdiObject);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool DeleteDC(IntPtr dc);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GdiFlush();
+
+    public const uint CfDib = 8;
+    private const uint GmemMoveable = 0x0002;
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool OpenClipboard(IntPtr owner);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool CloseClipboard();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EmptyClipboard();
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    public static partial IntPtr SetClipboardData(uint format, IntPtr memory);
+
+    [LibraryImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial uint RegisterClipboardFormat(string name);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial IntPtr GlobalAlloc(uint flags, nuint bytes);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial IntPtr GlobalLock(IntPtr memory);
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GlobalUnlock(IntPtr memory);
+
+    [LibraryImport("kernel32.dll")]
+    public static partial IntPtr GlobalFree(IntPtr memory);
+
+    public delegate void Fill(Span<byte> target);
+
+    public static unsafe IntPtr GlobalBytes(int length, Fill fill)
+    {
+        ArgumentNullException.ThrowIfNull(fill);
+        var memory = GlobalAlloc(GmemMoveable, (nuint)length);
+        if (memory == IntPtr.Zero) return IntPtr.Zero;
+        var pointer = GlobalLock(memory);
+        if (pointer == IntPtr.Zero)
+        {
+            GlobalFree(memory);
+            return IntPtr.Zero;
+        }
+        try
+        {
+            fill(new Span<byte>((void*)pointer, length));
+        }
+        finally
+        {
+            GlobalUnlock(memory);
+        }
+        return memory;
     }
 }

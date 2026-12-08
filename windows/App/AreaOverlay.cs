@@ -6,50 +6,88 @@ namespace Navi.App;
 
 public sealed class AreaOverlay : Forms.Form
 {
-    private static readonly Color Dim = Color.FromArgb(110, 0, 0, 0);
-    private static readonly Color Guide = Color.FromArgb(140, 255, 255, 255);
+    public const int DimKeep = 145;
 
-    private readonly Bitmap frozen;
-    private readonly PixelRect screen;
-    private readonly SolidBrush dimBrush = new(Dim);
+    private const int WmDpiChanged = 0x02E0;
+    private const int LabelGap = 6;
+    private const int LabelPadX = 6;
+    private const int LabelPadY = 3;
+
+    private static readonly Color Guide = Color.FromArgb(255, 150, 150, 150);
+    private static readonly Color LabelBack = Color.FromArgb(255, 30, 30, 30);
+
     private readonly Pen guidePen = new(Guide);
     private readonly Pen framePen = new(Color.White);
-    private readonly SolidBrush labelBrush = new(Color.FromArgb(200, 30, 30, 30));
+    private readonly SolidBrush labelBrush = new(LabelBack);
     private readonly Font labelFont = new("Segoe UI Variable Text", 9f, FontStyle.Regular, GraphicsUnit.Point);
+    private Frame? frozen;
+    private Frame? dim;
+    private PixelRect screen;
     private Point? start;
     private Point mouse;
+    private long started;
+    private Rectangle labelDrawn;
 
-    public AreaOverlay(Bitmap frozen, PixelRect screen)
+    public AreaOverlay()
     {
-        this.frozen = frozen ?? throw new ArgumentNullException(nameof(frozen));
-        this.screen = screen;
         AutoScaleMode = Forms.AutoScaleMode.None;
         FormBorderStyle = Forms.FormBorderStyle.None;
         StartPosition = Forms.FormStartPosition.Manual;
         ShowInTaskbar = false;
         TopMost = true;
         KeyPreview = true;
-        DoubleBuffered = true;
         Cursor = Forms.Cursors.Cross;
         Text = "Navi Capture";
-        Bounds = new Rectangle(screen.X, screen.Y, screen.Width, screen.Height);
-        mouse = PointToClientFromScreen(Forms.Cursor.Position);
+        SetStyle(Forms.ControlStyles.AllPaintingInWmPaint | Forms.ControlStyles.UserPaint | Forms.ControlStyles.Opaque, true);
+        SetStyle(Forms.ControlStyles.OptimizedDoubleBuffer, false);
+        _ = Handle;
     }
 
     public event EventHandler<PixelRect>? Selected;
 
-    protected override void OnShown(EventArgs e)
+    public event EventHandler? Cancelled;
+
+    public bool Active => frozen is not null;
+
+    public void Begin(Frame frozen, Frame dim, PixelRect screen, long started)
     {
-        base.OnShown(e);
-        Bounds = new Rectangle(screen.X, screen.Y, screen.Width, screen.Height);
+        this.frozen = frozen ?? throw new ArgumentNullException(nameof(frozen));
+        this.dim = dim ?? throw new ArgumentNullException(nameof(dim));
+        this.screen = screen;
+        this.started = started;
+        start = null;
+        labelDrawn = Rectangle.Empty;
+        mouse = new Point(Forms.Cursor.Position.X - screen.X, Forms.Cursor.Position.Y - screen.Y);
+        Native.Place(Handle, screen.X, screen.Y, screen.Width, screen.Height);
+        Show();
+        Native.Place(Handle, screen.X, screen.Y, screen.Width, screen.Height);
         Activate();
         Native.BringToFront(Handle);
+    }
+
+    public void Cancel()
+    {
+        if (!Active) return;
+        End();
+        Cancelled?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected override void OnFormClosing(Forms.FormClosingEventArgs e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (e.CloseReason == Forms.CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Cancel();
+            return;
+        }
+        base.OnFormClosing(e);
     }
 
     protected override void OnKeyDown(Forms.KeyEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        if (e.KeyCode == Forms.Keys.Escape) Close();
+        if (e.KeyCode == Forms.Keys.Escape) Cancel();
         base.OnKeyDown(e);
     }
 
@@ -58,18 +96,31 @@ public sealed class AreaOverlay : Forms.Form
         ArgumentNullException.ThrowIfNull(e);
         if (e.Button == Forms.MouseButtons.Right)
         {
-            Close();
+            Cancel();
             return;
         }
-        if (e.Button == Forms.MouseButtons.Left) start = e.Location;
+        if (e.Button == Forms.MouseButtons.Left)
+        {
+            InvalidateGuides(mouse);
+            start = e.Location;
+        }
         base.OnMouseDown(e);
     }
 
     protected override void OnMouseMove(Forms.MouseEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
+        var before = mouse;
         mouse = e.Location;
-        Invalidate();
+        if (start is { } from)
+        {
+            InvalidateSelectionChange(Box(from, before), Box(from, mouse));
+        }
+        else
+        {
+            InvalidateGuides(before);
+            InvalidateGuides(mouse);
+        }
         base.OnMouseMove(e);
     }
 
@@ -77,7 +128,7 @@ public sealed class AreaOverlay : Forms.Form
     {
         ArgumentNullException.ThrowIfNull(e);
         base.OnMouseUp(e);
-        if (e.Button != Forms.MouseButtons.Left || start is not { } from) return;
+        if (e.Button != Forms.MouseButtons.Left || start is not { } from || frozen is null) return;
         start = null;
         if (!Selection.IsDrag(from.X, from.Y, e.X, e.Y))
         {
@@ -85,9 +136,19 @@ public sealed class AreaOverlay : Forms.Form
             return;
         }
         var rect = Selection.Clamp(Selection.FromDrag(from.X, from.Y, e.X, e.Y), new PixelRect(0, 0, frozen.Width, frozen.Height));
-        Hide();
-        if (!rect.IsEmpty) Selected?.Invoke(this, rect);
-        Close();
+        End();
+        if (rect.IsEmpty) Cancelled?.Invoke(this, EventArgs.Empty);
+        else Selected?.Invoke(this, rect);
+    }
+
+    protected override void WndProc(ref Forms.Message m)
+    {
+        if (m.Msg == WmDpiChanged)
+        {
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        base.WndProc(ref m);
     }
 
     protected override void OnPaintBackground(Forms.PaintEventArgs e)
@@ -97,33 +158,49 @@ public sealed class AreaOverlay : Forms.Form
     protected override void OnPaint(Forms.PaintEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
+        if (frozen is null || dim is null) return;
+        var paintStart = Timing.Now;
         var g = e.Graphics;
-        g.DrawImageUnscaled(frozen, 0, 0);
-        if (start is { } from)
+        var clip = e.ClipRectangle;
+        var hdc = g.GetHdc();
+        try
         {
-            var box = Selection.FromDrag(from.X, from.Y, mouse.X, mouse.Y);
-            var rect = new Rectangle(box.X, box.Y, box.Width, box.Height);
-            using (var outside = new Region(new Rectangle(0, 0, frozen.Width, frozen.Height)))
+            Native.BitBlt(hdc, clip.X, clip.Y, clip.Width, clip.Height, dim.Dc, clip.X, clip.Y, Native.SrcCopy);
+            if (start is { } from)
             {
-                outside.Exclude(rect);
-                g.FillRegion(dimBrush, outside);
+                var box = Rectangle.Intersect(Box(from, mouse), clip);
+                if (!box.IsEmpty) Native.BitBlt(hdc, box.X, box.Y, box.Width, box.Height, frozen.Dc, box.X, box.Y, Native.SrcCopy);
             }
-            g.DrawRectangle(framePen, rect.X - 1, rect.Y - 1, rect.Width + 1, rect.Height + 1);
-            DrawLabel(g, Selection.SizeLabel(box), rect.Right, rect.Bottom + 6);
+        }
+        finally
+        {
+            g.ReleaseHdc(hdc);
+        }
+        if (start is { } origin)
+        {
+            var box = Box(origin, mouse);
+            g.DrawRectangle(framePen, box.X - 1, box.Y - 1, box.Width + 1, box.Height + 1);
+            var label = LabelRect(box);
+            if (label.IntersectsWith(clip)) DrawLabel(g, label, box);
+            labelDrawn = label;
         }
         else
         {
-            g.FillRectangle(dimBrush, 0, 0, frozen.Width, frozen.Height);
-            g.DrawLine(guidePen, 0, mouse.Y, frozen.Width, mouse.Y);
-            g.DrawLine(guidePen, mouse.X, 0, mouse.X, frozen.Height);
+            g.DrawLine(guidePen, clip.Left, mouse.Y, clip.Right, mouse.Y);
+            g.DrawLine(guidePen, mouse.X, clip.Top, mouse.X, clip.Bottom);
         }
+        if (started != 0)
+        {
+            Timing.Log("select → overlay painted", started);
+            started = 0;
+        }
+        Timing.Log("overlay paint", paintStart);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            dimBrush.Dispose();
             guidePen.Dispose();
             framePen.Dispose();
             labelBrush.Dispose();
@@ -132,16 +209,66 @@ public sealed class AreaOverlay : Forms.Form
         base.Dispose(disposing);
     }
 
-    private void DrawLabel(Graphics g, string text, int right, int top)
+    private static Rectangle Box(Point from, Point to)
     {
-        var size = g.MeasureString(text, labelFont);
-        var width = (int)Math.Ceiling(size.Width) + 12;
-        var height = (int)Math.Ceiling(size.Height) + 6;
-        var x = Math.Clamp(right - width, 0, Math.Max(0, frozen.Width - width));
-        var y = top + height > frozen.Height ? top - height - 12 : top;
-        g.FillRectangle(labelBrush, x, y, width, height);
-        g.DrawString(text, labelFont, Brushes.White, x + 6, y + 3);
+        var box = Selection.FromDrag(from.X, from.Y, to.X, to.Y);
+        return new Rectangle(box.X, box.Y, box.Width, box.Height);
     }
 
-    private Point PointToClientFromScreen(Point point) => new(point.X - screen.X, point.Y - screen.Y);
+    private void End()
+    {
+        start = null;
+        frozen = null;
+        dim = null;
+        Hide();
+    }
+
+    private void InvalidateGuides(Point at)
+    {
+        Invalidate(new Rectangle(0, at.Y, Width, 1));
+        Invalidate(new Rectangle(at.X, 0, 1, Height));
+    }
+
+    private void InvalidateSelectionChange(Rectangle before, Rectangle after)
+    {
+        var outerBefore = Rectangle.Inflate(before, 1, 1);
+        var outerAfter = Rectangle.Inflate(after, 1, 1);
+        using (var changed = new Region(outerBefore))
+        {
+            changed.Xor(outerAfter);
+            Invalidate(changed);
+        }
+        InvalidateEdges(outerBefore);
+        InvalidateEdges(outerAfter);
+        if (!labelDrawn.IsEmpty) Invalidate(labelDrawn);
+        Invalidate(LabelRect(after));
+    }
+
+    private void InvalidateEdges(Rectangle r)
+    {
+        Invalidate(new Rectangle(r.X, r.Y, r.Width, 2));
+        Invalidate(new Rectangle(r.X, r.Bottom - 2, r.Width, 2));
+        Invalidate(new Rectangle(r.X, r.Y, 2, r.Height));
+        Invalidate(new Rectangle(r.Right - 2, r.Y, 2, r.Height));
+    }
+
+    private Rectangle LabelRect(Rectangle box)
+    {
+        var text = SizeText(box);
+        var size = Forms.TextRenderer.MeasureText(text, labelFont, Size.Empty, Forms.TextFormatFlags.NoPadding);
+        var width = size.Width + (LabelPadX * 2);
+        var height = size.Height + (LabelPadY * 2);
+        var x = Math.Clamp(box.Right - width, 0, Math.Max(0, Width - width));
+        var top = box.Bottom + LabelGap;
+        var y = top + height > Height ? box.Bottom - height - LabelGap : top;
+        return new Rectangle(x, y, width, height);
+    }
+
+    private void DrawLabel(Graphics g, Rectangle label, Rectangle box)
+    {
+        g.FillRectangle(labelBrush, label);
+        Forms.TextRenderer.DrawText(g, SizeText(box), labelFont, new Point(label.X + LabelPadX, label.Y + LabelPadY), Color.White, LabelBack, Forms.TextFormatFlags.NoPadding);
+    }
+
+    private static string SizeText(Rectangle box) => Selection.SizeLabel(new PixelRect(box.X, box.Y, box.Width, box.Height));
 }

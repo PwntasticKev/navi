@@ -18,6 +18,8 @@ public sealed class HotKeys : IDisposable
 
     public event EventHandler<NaviAction>? Pressed;
 
+    public IntPtr Handle => window.Handle;
+
     public bool Register(NaviAction action, Shortcut shortcut)
     {
         ArgumentNullException.ThrowIfNull(shortcut);
