@@ -655,16 +655,38 @@ A second native app with the same features, look, and behavior, under `windows/`
 feature map (Mac way and Windows way for every feature), the key map, steps W0 to W7,
 and decisions D1 to D10. All ten recommendations were approved on 2026-11-16.
 
-Status: **W0 in progress, first part of W2 built.** `Navi.Core` (history, settings, key
-map, key plan, selection math, menu model) is built and tested. The tray app
-(`windows/App`) runs on a GitHub Windows runner: the `Ctrl+Alt+Shift+N` menu, Settings,
-and its toggles work there. Capture Area and Capture Fullscreen work from the menu and
-their keys, checked on a Windows 11 PC with two 150% displays: Area freezes every
-display, dims it, and takes the dragged box (Esc or right click cancels; a click
-without a drag does nothing yet); Fullscreen takes the display under the mouse. Both
-save a `screenshot` item to history and copy the PNG when Copy to Clipboard is on.
-Not built yet: window mode (Space), the magnifier, the corner card, and WGC capture
-(shots use GDI `BitBlt` for now).
+Status: **W0 in progress; W1, W2, and a first part of W6 built.** `Navi.Core` (history,
+settings, key map, key plan, selection math, magnifier placement, history filter, PNG
+encoder, file names, menu model) is built and tested. Checked on a Windows 11 PC with
+4K and portrait 150% displays:
+
+- **Capture (W2):** `Win+Shift+S` freezes every display and dims it. The window under
+  the cursor is spotlit with a purple ring and an app name and size pill that glides
+  between windows; a click takes that window (the visible part; nothing-behind capture
+  is not built), a drag takes an area, Space switches to window mode, Esc or right
+  click cancels. The magnifier follows the cursor (`MagnifierPlacement`). `PrtSc` takes
+  the display under the mouse. Shots copy to the clipboard (CF_DIB first, PNG added
+  when encoded), save a `screenshot` item, and show a corner card (`CornerCards`:
+  Copy, Save, Show in Explorer, Close, Ctrl+C/S/W while hovered, drag out, right-click
+  menu). Cards and pickers are `WDA_EXCLUDEFROMCAPTURE`, so they never show in a shot.
+- **History (W1):** `ClipboardWatcher` keeps text and images (skips Navi's own
+  `Navi.Own` copies and password manager items). `Win+V` opens `HistoryPicker` at the
+  mouse with the Maccy keys, scope chips, and a preview; Enter pastes into the window
+  that was in front.
+- **Recording (W6, first part):** `Ctrl+Alt+Shift+5` picks an area, shows the record
+  bar, and records H.264 MP4 at 30 fps with the cursor (`ScreenRecorder`,
+  `MediaWriter` over Media Foundation). The tray icon turns into a stop button. No
+  audio, camera, click overlays, GIF, or trim yet.
+
+Speed: the screen is read with DXGI desktop duplication (`DesktopDuplication`, GDI
+`BitBlt` fallback, closed after 10 idle minutes), the keyboard hook has its own
+thread, PNGs encode in parallel row bands, and everything after the grab runs off the
+UI thread. Each step logs to `timing.log` in the data folder (`Timing`). Numbers are in
+`docs/performance.md`.
+
+Not built yet: markup editor (W3), extras, scrolling, background (W4), talk to type
+(W5), recording audio and the rest of W6, the all-in-one bar, and Settings for the
+save folder.
 
 - **Stack (D1):** C# on .NET 10 with WPF, UI written in code (no XAML), Win32 through
   `LibraryImport` for now. Windows 11 22H2 and later, x64 and ARM64 (D9).
@@ -692,7 +714,9 @@ Not built yet: window mode (Space), the magnifier, the corner card, and WGC capt
   (`KeyboardHook`), because Explorer owns `Win+Shift+S` and `RegisterHotKey` fails
   for it; the hook swallows the key before Explorer and Snipping Tool see it. Windows
   removes the hook when Navi quits or crashes, so the keys go back with no watchdog
-  and no registry change. Other keys use `RegisterHotKey` (`HotKeys`).
+  and no registry change. Any shortcut with Win (such as `Win+V`) also goes through the
+  hook, since Explorer owns those. Other keys use `RegisterHotKey` (`HotKeys`). The hook
+  runs on its own thread, so a busy UI thread can never make Windows drop it.
 - **Talk to type (D2):** hold Right Alt (Right Ctrl on AltGr layouts), with a menu
   mask key so the Alt menu never opens. Cleanup uses rules, plus an optional
   download of a small local model (D5).
