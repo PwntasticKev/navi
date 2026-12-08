@@ -76,6 +76,9 @@ public sealed class AreaOverlay : Forms.Form
     public bool Active => frozen is not null;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public OnScreenWindow? PickedWindow { get; private set; }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool PickWindows { get; set; } = true;
 
     public void SetWindowMode(bool on)
@@ -100,6 +103,7 @@ public sealed class AreaOverlay : Forms.Form
     public void Begin(Frame frozen, Frame dim, PixelRect screen, IReadOnlyList<OnScreenWindow> windows, long started, bool colorMode = false)
     {
         ColorMode = colorMode;
+        PickedWindow = null;
         this.frozen = frozen ?? throw new ArgumentNullException(nameof(frozen));
         this.dim = dim ?? throw new ArgumentNullException(nameof(dim));
         this.screen = screen;
@@ -237,6 +241,7 @@ public sealed class AreaOverlay : Forms.Form
                 Invalidate();
                 return;
             }
+            PickedWindow = picked;
             rect = Selection.Clamp(picked.Bounds, bounds);
         }
         else

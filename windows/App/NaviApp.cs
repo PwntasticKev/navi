@@ -223,6 +223,12 @@ public sealed class NaviApp : IDisposable
             _ = CopyTextFrom(frozen, rect, onScreen);
             return;
         }
+        if (overlay?.PickedWindow is { } picked && WindowShot.TryGrab(picked.Handle, onScreen) is { } windowShot)
+        {
+            frozen.Dispose();
+            _ = KeepAsync(windowShot, new PixelRect(0, 0, onScreen.Width, onScreen.Height), ScreenCapture.DisplayOf(onScreen), Timing.Now, "window");
+            return;
+        }
         _ = KeepAsync(frozen, rect, ScreenCapture.DisplayOf(onScreen), Timing.Now, "shot");
     }
 
