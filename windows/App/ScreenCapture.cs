@@ -40,18 +40,18 @@ public sealed unsafe class Frame : IDisposable
 
     public IntPtr Dc { get; }
 
-    public static Frame Grab(PixelRect rect)
+    public static Frame Grab(PixelRect rect, bool fresh = false)
     {
         var frame = new Frame(rect.Width, rect.Height);
-        frame.Fill(rect);
+        frame.Fill(rect, fresh);
         return frame;
     }
 
     public static Frame Blank(int width, int height) => new(width, height);
 
-    public void Fill(PixelRect rect)
+    public void Fill(PixelRect rect, bool fresh = false)
     {
-        if (!ScreenGrabber.TryGrab(rect, this)) BitBltFrom(rect);
+        if (fresh || !ScreenGrabber.TryGrab(rect, this)) BitBltFrom(rect);
     }
 
     public static Frame GrabWithGdi(PixelRect rect)

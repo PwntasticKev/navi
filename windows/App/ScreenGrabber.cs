@@ -24,6 +24,7 @@ public static class ScreenGrabber
         {
             var start = Timing.Now;
             var opened = DesktopDuplication.TryCreate();
+            opened?.Prime();
             Timing.Log(opened is null ? "duplication failed" : "duplication opened", start);
             lock (Gate)
             {

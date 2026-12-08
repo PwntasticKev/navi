@@ -179,7 +179,7 @@ public sealed class NaviApp : IDisposable
         var started = PressedAt();
         areaReturnTo = Native.ForegroundWindow();
         var screen = ScreenCapture.VirtualScreen;
-        var frozen = Frame.Grab(screen);
+        var frozen = DesktopIcons.WhileHidden(settings.Current.HideDesktopIcons, fresh => Frame.Grab(screen, fresh));
         Timing.Log("select → frozen", started);
         var dim = frozen.Dimmed(AreaOverlay.DimKeep);
         Timing.Log("select → dimmed", started);
@@ -426,7 +426,7 @@ public sealed class NaviApp : IDisposable
     {
         var display = ScreenCapture.DisplayOf(area);
         await Countdown.Run(seconds, display).ConfigureAwait(true);
-        var frame = Frame.Grab(area);
+        var frame = DesktopIcons.WhileHidden(settings.Current.HideDesktopIcons, fresh => Frame.Grab(area, fresh));
         await KeepAsync(frame, new PixelRect(0, 0, area.Width, area.Height), display, Timing.Now, "timer").ConfigureAwait(true);
     }
 
@@ -465,7 +465,7 @@ public sealed class NaviApp : IDisposable
         var display = ScreenCapture.DisplayUnderMouse;
         if (seconds > 0) await Countdown.Run(seconds, display).ConfigureAwait(true);
         else await Task.Delay(120).ConfigureAwait(true);
-        var frame = Frame.Grab(display);
+        var frame = DesktopIcons.WhileHidden(settings.Current.HideDesktopIcons, fresh => Frame.Grab(display, fresh));
         await KeepAsync(frame, new PixelRect(0, 0, display.Width, display.Height), display, Timing.Now, "fullscreen").ConfigureAwait(true);
     }
 
@@ -481,7 +481,7 @@ public sealed class NaviApp : IDisposable
         if (overlay is null || overlay.Active) return;
         var started = PressedAt();
         var display = ScreenCapture.DisplayUnderMouse;
-        var frame = Frame.Grab(display);
+        var frame = DesktopIcons.WhileHidden(settings.Current.HideDesktopIcons, fresh => Frame.Grab(display, fresh));
         Timing.Log("fullscreen → grabbed", started);
         _ = KeepAsync(frame, new PixelRect(0, 0, display.Width, display.Height), display, started, "fullscreen");
     }

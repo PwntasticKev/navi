@@ -48,11 +48,16 @@ public sealed unsafe class DesktopDuplication : IDisposable
         {
             var part = Intersect(rect, output.Desktop);
             if (part.IsEmpty) continue;
-            if (!output.Copy(context)) return false;
+            if (!output.Copy(context, 0)) return false;
             output.Read(context, part, rect, target);
             covered += (long)part.Width * part.Height;
         }
         return covered == (long)rect.Width * rect.Height;
+    }
+
+    public void Prime()
+    {
+        foreach (var output in outputs) output.Copy(context, 250);
     }
 
     public void Dispose()
@@ -204,11 +209,11 @@ public sealed unsafe class DesktopDuplication : IDisposable
             return new Output(device, duplication, desktop, outputDesc.Rotation);
         }
 
-        public bool Copy(IntPtr context)
+        public bool Copy(IntPtr context, uint wait)
         {
             var info = stackalloc byte[64];
             IntPtr resource;
-            var hr = ((delegate* unmanaged[Stdcall]<IntPtr, uint, byte*, IntPtr*, int>)Method(duplication, 8))(duplication, hasFrame ? 0u : 250u, info, &resource);
+            var hr = ((delegate* unmanaged[Stdcall]<IntPtr, uint, byte*, IntPtr*, int>)Method(duplication, 8))(duplication, hasFrame ? wait : 250u, info, &resource);
             if (hr == WaitTimeout) return hasFrame;
             if (hr < 0)
             {
