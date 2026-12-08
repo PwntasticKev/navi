@@ -46,6 +46,7 @@ public sealed class AreaOverlay : Forms.Form
     private Rectangle magnifierDrawn;
     private Rectangle labelDrawn;
     private Rectangle pillDrawn;
+    private Region dirty = new();
 
     public AreaOverlay()
     {
@@ -226,6 +227,13 @@ public sealed class AreaOverlay : Forms.Form
         else Selected?.Invoke(this, rect);
     }
 
+    protected override void OnInvalidated(Forms.InvalidateEventArgs e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        dirty.Union(e.InvalidRect);
+        base.OnInvalidated(e);
+    }
+
     protected override void OnPaintBackground(Forms.PaintEventArgs e)
     {
     }
@@ -237,6 +245,9 @@ public sealed class AreaOverlay : Forms.Form
         var paintStart = Timing.Now;
         var g = e.Graphics;
         var clip = e.ClipRectangle;
+        using var changed = dirty;
+        dirty = new Region();
+        dirty.MakeEmpty();
         var dragging = Dragging(out var box);
         var lit = dragging ? box : highlight is { } h ? Rectangle.Round(h) : Rectangle.Empty;
         var hdc = g.GetHdc();
@@ -254,7 +265,7 @@ public sealed class AreaOverlay : Forms.Form
         {
             g.DrawRectangle(framePen, box.X - 1, box.Y - 1, box.Width + 1, box.Height + 1);
             var label = LabelRect(box);
-            if (label.IntersectsWith(clip)) DrawLabel(g, label, box);
+            if (changed.IsVisible(label)) DrawLabel(g, label, box);
             labelDrawn = label;
         }
         else
@@ -264,9 +275,9 @@ public sealed class AreaOverlay : Forms.Form
                 g.DrawLine(guidePen, clip.Left, mouse.Y, clip.Right, mouse.Y);
                 g.DrawLine(guidePen, mouse.X, clip.Top, mouse.X, clip.Bottom);
             }
-            if (highlight is { } ring) DrawRing(g, ring);
+            if (highlight is { } ring && RingTouched(changed, ring)) DrawRing(g, ring);
         }
-        DrawMagnifier(g, clip);
+        DrawMagnifier(g, changed);
         if (started != 0)
         {
             Timing.Log("select → overlay painted", started);
@@ -280,6 +291,7 @@ public sealed class AreaOverlay : Forms.Form
         if (disposing)
         {
             guidePen.Dispose();
+            dirty.Dispose();
             framePen.Dispose();
             labelBrush.Dispose();
             labelFont.Dispose();
@@ -411,6 +423,18 @@ public sealed class AreaOverlay : Forms.Form
         Invalidate(new Rectangle(r.Right - thickness, r.Y, thickness, r.Height));
     }
 
+    private bool RingTouched(Region changed, RectangleF r)
+    {
+        var pad = RingPad();
+        var outer = Rectangle.Inflate(Rectangle.Round(r), pad, pad);
+        var band = pad * 2;
+        return changed.IsVisible(new Rectangle(outer.X, outer.Y, outer.Width, band))
+            || changed.IsVisible(new Rectangle(outer.X, outer.Bottom - band, outer.Width, band))
+            || changed.IsVisible(new Rectangle(outer.X, outer.Y, band, outer.Height))
+            || changed.IsVisible(new Rectangle(outer.Right - band, outer.Y, band, outer.Height))
+            || changed.IsVisible(PillRect(r));
+    }
+
     private void DrawRing(Graphics g, RectangleF r)
     {
         var scale = Scale();
@@ -526,12 +550,12 @@ public sealed class AreaOverlay : Forms.Form
         Invalidate(Rectangle.Inflate(MagnifierRect(), 2, 2));
     }
 
-    private void DrawMagnifier(Graphics g, Rectangle clip)
+    private void DrawMagnifier(Graphics g, Region changed)
     {
         if (frozen is null) return;
         var frame = MagnifierRect();
         magnifierDrawn = frame;
-        if (!Rectangle.Inflate(frame, 2, 2).IntersectsWith(clip)) return;
+        if (!changed.IsVisible(Rectangle.Inflate(frame, 2, 2))) return;
         using var picture = MagnifierPicture(frame.Width, frame.Height);
         g.DrawImageUnscaled(picture, frame.X - 2, frame.Y - 2);
     }
