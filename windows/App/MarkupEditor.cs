@@ -95,6 +95,28 @@ public sealed class MarkupCanvas : FrameworkElement
         return new Rect(x, y, w, h);
     }
 
+    public static bool IsBox(MarkupTool kind) => kind is MarkupTool.Rectangle or MarkupTool.FilledRectangle or MarkupTool.Ellipse or MarkupTool.Blur or MarkupTool.Pixelate or MarkupTool.Spotlight;
+
+    public static IReadOnlyList<MarkPoint> Handles(Mark mark)
+    {
+        ArgumentNullException.ThrowIfNull(mark);
+        if (mark.Kind is MarkupTool.Arrow or MarkupTool.Line) return [mark.Start, mark.End];
+        if (!IsBox(mark.Kind)) return [];
+        var (x, y, w, h) = Markup.Box(mark.Start, mark.End);
+        return [new(x, y), new(x + w, y), new(x + w, y + h), new(x, y + h)];
+    }
+
+    public int HandleAt(Mark mark, MarkPoint at)
+    {
+        var handles = Handles(mark);
+        var reach = 10 * PixelsPerUnit;
+        for (var i = 0; i < handles.Count; i++)
+        {
+            if (Math.Abs(handles[i].X - at.X) <= reach && Math.Abs(handles[i].Y - at.Y) <= reach) return i;
+        }
+        return -1;
+    }
+
     public Mark? HitTest(MarkPoint at)
     {
         for (var i = Marks.Count - 1; i >= 0; i--)
@@ -123,6 +145,11 @@ public sealed class MarkupCanvas : FrameworkElement
             var dash = new Pen(Brushes.White, 1.5 * PixelsPerUnit) { DashStyle = new DashStyle([4, 3], 0) };
             dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(0x90, 0, 0, 0)), 3 * PixelsPerUnit), outline);
             dc.DrawRectangle(null, dash, outline);
+            var size = 9 * PixelsPerUnit;
+            foreach (var handle in Handles(Selected))
+            {
+                dc.DrawRectangle(Brushes.White, new Pen(new SolidColorBrush(Color.FromArgb(0xB0, 0, 0, 0)), PixelsPerUnit), new Rect(handle.X - (size / 2), handle.Y - (size / 2), size, size));
+            }
         }
         if (editing && CropBox is { } crop)
         {
@@ -279,7 +306,7 @@ public sealed class MarkupEditor : Window
     private Color color = Presets[0];
     private double size = Markup.StrokeSizes[1];
     private MarkPoint? pressed;
-    private (Mark Mark, MarkPoint From, Mark Original, bool Moved)? moving;
+    private (Mark Mark, MarkPoint From, Mark Original, bool Moved, int Handle)? moving;
     private TextBox? editing;
     private MarkPoint editingAt;
 
@@ -441,11 +468,17 @@ public sealed class MarkupEditor : Window
         CommitText();
         if (tool == MarkupTool.Select)
         {
+            if (canvas.Selected is { } current && canvas.Marks.Contains(current) && canvas.HandleAt(current, at) is var handle && handle >= 0)
+            {
+                moving = (current, at, current.Copy(), false, handle);
+                canvas.CaptureMouse();
+                return;
+            }
             var hit = canvas.HitTest(at);
             canvas.Selected = hit;
             if (hit is not null)
             {
-                moving = (hit, at, hit.Copy(), false);
+                moving = (hit, at, hit.Copy(), false, -1);
                 canvas.CaptureMouse();
             }
             canvas.InvalidateVisual();
@@ -472,6 +505,7 @@ public sealed class MarkupEditor : Window
 
     private void OnMove(object sender, MouseEventArgs e)
     {
+        if (moving is null && pressed is null) UpdateCursor(canvas.ToImage(e.GetPosition(canvas)));
         if (moving is { } move)
         {
             var now = canvas.ToImage(e.GetPosition(canvas));
@@ -482,6 +516,12 @@ public sealed class MarkupEditor : Window
                 if (Math.Abs(dx) < 2 && Math.Abs(dy) < 2) return;
                 Remember();
                 moving = move with { Moved = true };
+            }
+            if (move.Handle >= 0)
+            {
+                Resize(move.Mark, move.Original, move.Handle, now);
+                canvas.InvalidateVisual();
+                return;
             }
             move.Mark.Start = new MarkPoint(move.Original.Start.X + dx, move.Original.Start.Y + dy);
             move.Mark.End = new MarkPoint(move.Original.End.X + dx, move.Original.End.Y + dy);
@@ -534,6 +574,34 @@ public sealed class MarkupEditor : Window
             SelectNew(live);
         }
         canvas.InvalidateVisual();
+    }
+
+    private void UpdateCursor(MarkPoint at)
+    {
+        if (tool != MarkupTool.Select)
+        {
+            canvas.Cursor = tool == MarkupTool.Text ? Cursors.IBeam : Cursors.Cross;
+            return;
+        }
+        if (canvas.Selected is { } current && canvas.Marks.Contains(current) && canvas.HandleAt(current, at) is var handle && handle >= 0)
+        {
+            canvas.Cursor = current.Kind is MarkupTool.Arrow or MarkupTool.Line ? Cursors.SizeAll : handle % 2 == 0 ? Cursors.SizeNWSE : Cursors.SizeNESW;
+            return;
+        }
+        canvas.Cursor = canvas.HitTest(at) is null ? Cursors.Arrow : Cursors.SizeAll;
+    }
+
+    private static void Resize(Mark mark, Mark original, int handle, MarkPoint now)
+    {
+        if (mark.Kind is MarkupTool.Arrow or MarkupTool.Line)
+        {
+            if (handle == 0) mark.Start = now;
+            else mark.End = now;
+            return;
+        }
+        var corners = MarkupCanvas.Handles(original);
+        mark.Start = corners[(handle + 2) % 4];
+        mark.End = now;
     }
 
     private void SelectNew(Mark mark)
