@@ -145,7 +145,7 @@ public sealed class NaviApp : IDisposable
         keyboardHook.Set(plan.Where(k => k.Route == KeyRoute.Hook).Select(k => (k.Action, k.Shortcut)));
         var talk = settings.Current;
         keyboardHook.SetTalkKey(talk.TalkToType ? (talk.TalkKey == TalkKey.RightAlt ? 0xA5u : 0xA3u) : 0u);
-        if (talk.TalkToType) dictation?.Prepare();
+        if (talk.TalkToType) dictation?.Prepare(download: false);
     }
 
     private void OnHotKey(NaviAction action)

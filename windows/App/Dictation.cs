@@ -40,12 +40,21 @@ public sealed class Dictation : IDisposable
 
     public bool Listening => mic is not null;
 
-    public void Prepare()
+    public void Prepare(bool download = true)
     {
         if (transcriber is not null || loading is { IsCompleted: false }) return;
+        if (!download && !SpeechModel.Ready) return;
+        var fetching = !SpeechModel.Ready;
+        if (fetching) Toast.Show("Downloading the speech model (650 MB)…", Forms.Cursor.Position);
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
         loading = Task.Run(async () =>
         {
-            if (!await SpeechModel.EnsureAsync(null, CancellationToken.None).ConfigureAwait(false)) return;
+            if (!await SpeechModel.EnsureAsync(null, CancellationToken.None).ConfigureAwait(false))
+            {
+                if (fetching) _ = dispatcher.BeginInvoke(() => Toast.Show("Could not download the speech model", Forms.Cursor.Position));
+                return;
+            }
+            if (fetching) _ = dispatcher.BeginInvoke(() => Toast.Show("Talk to Type is ready", Forms.Cursor.Position));
             var started = Timing.Now;
             var made = Transcriber.Load();
             Timing.Log("speech → model loaded", started);
@@ -146,11 +155,16 @@ public sealed class Dictation : IDisposable
             pill?.Hide();
             return;
         }
+        if (!SpeechModel.Ready)
+        {
+            pill?.Hide();
+            return;
+        }
         if (loading is { } load) await load.ConfigureAwait(true);
         if (transcriber is null)
         {
             pill?.Hide();
-            Toast.Show(SpeechModel.Ready ? "Speech is not ready yet" : "Downloading the speech model (650 MB)…", Forms.Cursor.Position);
+            Toast.Show("Speech is not ready yet", Forms.Cursor.Position);
             Prepare();
             return;
         }
