@@ -30,3 +30,15 @@ public class DictationTextTests
         Assert.True(DictationText.Level(Enumerable.Repeat(0.5f, 100).ToArray()) > 0.8f);
     }
 }
+
+public class SoundGateTests
+{
+    [Fact]
+    public void Silence_with_one_word_counts_as_sound()
+    {
+        var samples = new float[16000];
+        for (var i = 8000; i < 9600; i++) samples[i] = (float)Math.Sin(i * 0.3) * 0.2f;
+        Assert.True(DictationText.Loudest(samples) > 0.25f);
+        Assert.True(DictationText.Loudest(new float[16000]) < 0.25f);
+    }
+}

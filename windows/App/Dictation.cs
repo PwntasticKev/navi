@@ -141,7 +141,7 @@ public sealed class Dictation : IDisposable
         if (mine != generation) return;
         StopMic();
         var samples = TestAudio() ?? DictationText.ToMono16k(audio.ToArray());
-        if (samples.Length < 16000 / 5)
+        if (samples.Length < 16000 / 5 || DictationText.Loudest(samples) < 0.25f)
         {
             pill?.Hide();
             return;

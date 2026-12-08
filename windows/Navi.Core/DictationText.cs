@@ -35,6 +35,13 @@ public static partial class DictationText
         return output;
     }
 
+    public static float Loudest(ReadOnlySpan<float> samples, int window = 1600)
+    {
+        float best = 0;
+        for (var start = 0; start + window <= samples.Length; start += window / 2) best = Math.Max(best, Level(samples.Slice(start, window)));
+        return best;
+    }
+
     public static float Level(ReadOnlySpan<float> samples)
     {
         if (samples.IsEmpty) return 0;
