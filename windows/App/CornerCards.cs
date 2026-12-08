@@ -26,6 +26,8 @@ public sealed class CardActions
     public required Action<CornerCard> ShowInExplorer { get; init; }
 
     public required Action<CornerCard> Pin { get; init; }
+
+    public required Action<CornerCard> CopyText { get; init; }
 }
 
 public sealed class CornerCards
@@ -121,6 +123,7 @@ public sealed class CornerCard : Window
     private readonly Border durationPill;
     private Button? pinButton;
     private MenuItem pinItem = null!;
+    private MenuItem textItem = null!;
     private readonly BlurEffect blur = new() { Radius = 0 };
     private readonly TextBlock copyLabel = new() { Text = "Copy" };
     private System.Drawing.Point? pressedAt;
@@ -199,6 +202,7 @@ public sealed class CornerCard : Window
         durationPill.Visibility = shot.Duration is null ? Visibility.Collapsed : Visibility.Visible;
         if (pinButton is not null) pinButton.Visibility = shot.VideoPath is null ? Visibility.Visible : Visibility.Collapsed;
         pinItem.Visibility = shot.VideoPath is null ? Visibility.Visible : Visibility.Collapsed;
+        textItem.Visibility = pinItem.Visibility;
     }
 
     internal void Park()
@@ -437,6 +441,8 @@ public sealed class CornerCard : Window
         menu.Items.Add(Item("Save", () => actions.Save(this)));
         pinItem = Item("Pin to Screen", () => actions.Pin(this));
         menu.Items.Add(pinItem);
+        textItem = Item("Copy Text", () => actions.CopyText(this));
+        menu.Items.Add(textItem);
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Show in Explorer", () => actions.ShowInExplorer(this)));
         menu.Items.Add(Item("Close", () => stack.Close(this)));

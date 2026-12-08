@@ -9,10 +9,10 @@ namespace Navi.App;
 public sealed class NaviApp : IDisposable
 {
     private static readonly HashSet<MenuCommand> Built =
-        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.SelfTimer, MenuCommand.Timer3, MenuCommand.Timer5, MenuCommand.Timer10, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
+        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.CaptureText, MenuCommand.SelfTimer, MenuCommand.Timer3, MenuCommand.Timer5, MenuCommand.Timer10, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
 
     private static readonly HashSet<NaviAction> BuiltKeys =
-        [NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
+        [NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.CaptureText, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
 
     private static readonly TimeSpan MenuFade = TimeSpan.FromMilliseconds(150);
 
@@ -32,6 +32,7 @@ public sealed class NaviApp : IDisposable
     private PinBoard? pins;
     private IntPtr areaReturnTo;
     private bool pickingForRecording;
+    private bool pickingForText;
     private int selfTimer;
     private ScreenRecorder? recorder;
     private ScreenRecorder? prepared;
@@ -67,7 +68,7 @@ public sealed class NaviApp : IDisposable
         overlay = new AreaOverlay();
         overlay.Selected += (_, rect) => OnAreaSelected(rect);
         overlay.Cancelled += (_, _) => OnAreaCancelled();
-        cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer, Pin = PinCard });
+        cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer, Pin = PinCard, CopyText = card => _ = CopyCardText(card) });
         pins = new PinBoard(png => { if (hotKeys is not null) ClipboardShot.FromPng(png).Set(hotKeys.Handle); });
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => cards?.Warm());
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => HistoryPicker.Prefetch(inbox));
@@ -147,6 +148,10 @@ public sealed class NaviApp : IDisposable
                 open?.CloseAll();
                 CaptureFullscreen();
                 break;
+            case NaviAction.CaptureText:
+                open?.CloseAll();
+                CaptureArea(forText: true);
+                break;
             case NaviAction.Record:
                 open?.CloseAll();
                 ToggleRecording();
@@ -160,10 +165,11 @@ public sealed class NaviApp : IDisposable
         }
     }
 
-    private void CaptureArea(bool forRecording = false, int timer = 0)
+    private void CaptureArea(bool forRecording = false, int timer = 0, bool forText = false)
     {
         if (overlay is null || overlay.Active) return;
         pickingForRecording = forRecording;
+        pickingForText = forText;
         selfTimer = timer;
         var started = PressedAt();
         areaReturnTo = Native.ForegroundWindow();
@@ -172,7 +178,7 @@ public sealed class NaviApp : IDisposable
         Timing.Log("select → frozen", started);
         var dim = frozen.Dimmed(AreaOverlay.DimKeep);
         Timing.Log("select → dimmed", started);
-        var windows = WindowList.TopToBottom(screen);
+        IReadOnlyList<OnScreenWindow> windows = forText ? [] : WindowList.TopToBottom(screen);
         WindowList.Prefetch(windows);
         Timing.Log("select → windows", started);
         area = (frozen, dim, screen);
@@ -198,6 +204,11 @@ public sealed class NaviApp : IDisposable
         {
             frozen.Dispose();
             _ = TimedShot(onScreen, selfTimer);
+            return;
+        }
+        if (pickingForText)
+        {
+            _ = CopyTextFrom(frozen, rect, onScreen);
             return;
         }
         _ = KeepAsync(frozen, rect, ScreenCapture.DisplayOf(onScreen), Timing.Now, "shot");
@@ -343,6 +354,64 @@ public sealed class NaviApp : IDisposable
         {
             ErrorLog.Write(error);
         }
+    }
+
+    private async Task CopyTextFrom(Frame frame, PixelRect rect, PixelRect onScreen)
+    {
+        try
+        {
+            var max = (int)TextRecognizer.MaxDimension;
+            var pixels = await Task.Run(() => frame.Thumbnail(rect, max, max)).ConfigureAwait(true);
+            await CopyText(pixels.Pixels, pixels.Width, pixels.Height, new System.Drawing.Point(onScreen.X + (onScreen.Width / 2), onScreen.Y + (onScreen.Height / 2))).ConfigureAwait(true);
+        }
+        finally
+        {
+            frame.Dispose();
+        }
+    }
+
+    private async Task CopyText(byte[] bgra, int width, int height, System.Drawing.Point near)
+    {
+        string text;
+        try
+        {
+            text = await TextRecognizer.Recognize(bgra, width, height).ConfigureAwait(true);
+        }
+#pragma warning disable CA1031
+        catch (Exception error)
+#pragma warning restore CA1031
+        {
+            ErrorLog.Write(error);
+            text = "";
+        }
+        if (text.Length == 0)
+        {
+            Toast.Show("No text found", near);
+            return;
+        }
+        if (clipboard is not null) ClipboardShot.SetText(clipboard.Handle, text);
+        inbox.AddText(text, CaptureKind.Text, "Navi OCR");
+        var preview = text.Replace('\n', ' ');
+        Toast.Show($"Copied: {(preview.Length > 60 ? preview[..60] + "…" : preview)}", near);
+    }
+
+    private async Task CopyCardText(CornerCard card)
+    {
+        if (card.Shot.VideoPath is not null) return;
+        var png = await card.Shot.Png.ConfigureAwait(true);
+        var (pixels, width, height) = DecodeBgra(png);
+        var display = card.Shot.Display;
+        await CopyText(pixels, width, height, new System.Drawing.Point(display.X + (display.Width / 2), display.Y + (display.Height / 2))).ConfigureAwait(true);
+    }
+
+    private static (byte[] Pixels, int Width, int Height) DecodeBgra(byte[] png)
+    {
+        using var stream = new MemoryStream(png);
+        var decoder = new System.Windows.Media.Imaging.PngBitmapDecoder(stream, System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+        var source = new System.Windows.Media.Imaging.FormatConvertedBitmap(decoder.Frames[0], System.Windows.Media.PixelFormats.Bgra32, null, 0);
+        var pixels = new byte[source.PixelWidth * source.PixelHeight * 4];
+        source.CopyPixels(pixels, source.PixelWidth * 4, 0);
+        return (pixels, source.PixelWidth, source.PixelHeight);
     }
 
     private async Task TimedShot(PixelRect area, int seconds)
@@ -577,6 +646,9 @@ public sealed class NaviApp : IDisposable
                 break;
             case MenuCommand.CaptureFullscreen:
                 AfterMenuCloses(CaptureFullscreen);
+                break;
+            case MenuCommand.CaptureText:
+                AfterMenuCloses(() => CaptureArea(forText: true));
                 break;
             case MenuCommand.Timer3:
                 AfterMenuCloses(() => CaptureArea(timer: 3));
