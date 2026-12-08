@@ -23,6 +23,7 @@ public sealed class Dictation : IDisposable
     private readonly List<float> audio = [];
     private Transcriber? transcriber;
     private Task? loading;
+    private CancellationTokenSource? waitBeforeLoad;
     private AudioCapture? mic;
     private DictationPill? pill;
     private IntPtr target;
@@ -42,15 +43,32 @@ public sealed class Dictation : IDisposable
 
     public bool Listening => mic is not null;
 
-    public void Prepare(bool download = true)
+    public void Prepare(bool download = true, int delayMs = 0)
     {
-        if (transcriber is not null || loading is { IsCompleted: false }) return;
+        if (transcriber is not null) return;
+        if (loading is { IsCompleted: false })
+        {
+            if (delayMs == 0) waitBeforeLoad?.Cancel();
+            return;
+        }
         if (!download && !SpeechModel.Ready) return;
+        waitBeforeLoad?.Dispose();
+        var wait = waitBeforeLoad = new CancellationTokenSource();
         var fetching = !SpeechModel.Ready;
         if (fetching) Toast.Show("Downloading the speech model (650 MB)…", Forms.Cursor.Position);
         var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
         loading = Task.Run(async () =>
         {
+            if (delayMs > 0)
+            {
+                try
+                {
+                    await Task.Delay(delayMs, wait.Token).ConfigureAwait(false);
+                }
+                catch (TaskCanceledException)
+                {
+                }
+            }
             if (!await SpeechModel.EnsureAsync(null, CancellationToken.None).ConfigureAwait(false))
             {
                 if (fetching) _ = dispatcher.BeginInvoke(() => Toast.Show("Could not download the speech model", Forms.Cursor.Position));
@@ -58,7 +76,17 @@ public sealed class Dictation : IDisposable
             }
             if (fetching) _ = dispatcher.BeginInvoke(() => Toast.Show("Talk to Type is ready", Forms.Cursor.Position));
             var started = Timing.Now;
-            var made = Transcriber.Load();
+            var priority = Thread.CurrentThread.Priority;
+            Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+            Transcriber? made;
+            try
+            {
+                made = Transcriber.Load();
+            }
+            finally
+            {
+                Thread.CurrentThread.Priority = priority;
+            }
             Timing.Log("speech → model loaded", started);
             transcriber = made;
             _ = dispatcher.BeginInvoke(() => idle.Start());
@@ -93,6 +121,18 @@ public sealed class Dictation : IDisposable
         Finish();
     }
 
+    public async Task PasteLast()
+    {
+        var last = inbox.Items.Where(i => i.Kind == CaptureKind.Dictation && i.Text is not null).OrderByDescending(i => i.CreatedAt).FirstOrDefault();
+        if (last?.Text is null)
+        {
+            Toast.Show("No dictation yet", Forms.Cursor.Position);
+            return;
+        }
+        target = Native.ForegroundWindow();
+        await Type(last.Text).ConfigureAwait(true);
+    }
+
     public void Cancel()
     {
         if (!Listening) return;
@@ -104,6 +144,7 @@ public sealed class Dictation : IDisposable
     public void Dispose()
     {
         StopMic();
+        waitBeforeLoad?.Dispose();
         pill?.Close();
         transcriber?.Dispose();
     }
@@ -227,8 +268,9 @@ public sealed class Dictation : IDisposable
         ClipboardShot.SetText(clipboardOwner(), text);
         if (target != IntPtr.Zero) Native.BringToFront(target);
         await Task.Delay(40).ConfigureAwait(true);
+        for (var i = 0; i < 50 && (Native.IsDown(Native.VkMenu) || Native.IsDown(Native.VkShift) || Native.IsDown(Native.VkLWin) || Native.IsDown(Native.VkRWin)); i++) await Task.Delay(20).ConfigureAwait(true);
         Native.SendPaste();
-        await Task.Delay(600).ConfigureAwait(true);
+        await Task.Delay(1000).ConfigureAwait(true);
         previous?.Restore(clipboardOwner());
     }
 }

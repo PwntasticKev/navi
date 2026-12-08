@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using Navi.Core;
+using Forms = System.Windows.Forms;
 
 namespace Navi.App;
 
@@ -10,6 +11,7 @@ public sealed record Recording(string Path, TimeSpan Duration, (byte[] Pixels, i
 public sealed partial class ScreenRecorder
 {
     public const int FramesPerSecond = 30;
+    private const double ClickMs = 450;
 
     private readonly Thread thread;
     private readonly PixelRect area;
@@ -23,9 +25,13 @@ public sealed partial class ScreenRecorder
     private long startedAt;
     private long audioFrames;
     private readonly List<AudioCapture> sources = [];
+    private readonly List<(System.Drawing.Point Point, long At)> clicks = [];
+    private readonly bool showClicks;
+    private bool buttonWasDown;
 
-    private ScreenRecorder(PixelRect area, string path, bool computerAudio, bool microphone)
+    private ScreenRecorder(PixelRect area, string path, bool computerAudio, bool microphone, bool showClicks)
     {
+        this.showClicks = showClicks;
         this.area = area;
         this.path = path;
         this.computerAudio = computerAudio;
@@ -37,10 +43,10 @@ public sealed partial class ScreenRecorder
 
     public TimeSpan Elapsed => startedAt == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(startedAt);
 
-    public static ScreenRecorder Prepare(PixelRect area, string path, bool computerAudio = true, bool microphone = false)
+    public static ScreenRecorder Prepare(PixelRect area, string path, bool computerAudio = true, bool microphone = false, bool showClicks = false)
     {
         var even = new PixelRect(area.X, area.Y, Math.Max(2, area.Width & ~1), Math.Max(2, area.Height & ~1));
-        var recorder = new ScreenRecorder(even, path, computerAudio, microphone);
+        var recorder = new ScreenRecorder(even, path, computerAudio, microphone, showClicks);
         recorder.thread.Start();
         return recorder;
     }
@@ -111,6 +117,34 @@ public sealed partial class ScreenRecorder
         }
     }
 
+    private void DrawClicks(Frame frame)
+    {
+        var down = Native.IsDown(0x01) || Native.IsDown(0x02);
+        var cursor = Forms.Cursor.Position;
+        var now = Stopwatch.GetTimestamp();
+        if (down && !buttonWasDown) clicks.Add((cursor, now));
+        buttonWasDown = down;
+        clicks.RemoveAll(c => Stopwatch.GetElapsedTime(c.At, now).TotalMilliseconds > ClickMs);
+        if (clicks.Count == 0 && !down) return;
+        var scale = Native.DpiAt(cursor.X, cursor.Y) / 96f;
+        using var g = System.Drawing.Graphics.FromHdc(frame.Dc);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        foreach (var (at, when) in clicks)
+        {
+            var t = (float)(Stopwatch.GetElapsedTime(when, now).TotalMilliseconds / ClickMs);
+            var radius = (14 + (16 * t)) * scale;
+            var alpha = (int)(230 * (1 - t));
+            using var ring = new System.Drawing.Pen(System.Drawing.Color.FromArgb(alpha, 255, 214, 10), 3 * scale);
+            g.DrawEllipse(ring, at.X - area.X - radius, at.Y - area.Y - radius, radius * 2, radius * 2);
+        }
+        if (down)
+        {
+            var held = 12 * scale;
+            using var fill = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(90, 255, 214, 10));
+            g.FillEllipse(fill, cursor.X - area.X - held, cursor.Y - area.Y - held, held * 2, held * 2);
+        }
+    }
+
     private static void DrawCursor(Frame frame, PixelRect area)
     {
         var info = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
@@ -167,6 +201,7 @@ public sealed partial class ScreenRecorder
                 var wait = due - Stopwatch.GetTimestamp();
                 if (wait > 0) Thread.Sleep(TimeSpan.FromSeconds((double)wait / Stopwatch.Frequency));
                 frame.Fill(area);
+                if (showClicks) DrawClicks(frame);
                 DrawCursor(frame, area);
                 writer.Write(frame, index * frameTicks);
                 MixAudio(writer, false);

@@ -116,7 +116,7 @@ public sealed class RecordBar : Window
         };
         SourceInitialized += (_, _) => Native.HideFromCapture(new WindowInteropHelper(this).Handle);
         ContentRendered += (_, _) => Place();
-        tick.Tick += (_, _) => clock.Text = Duration(elapsed?.Invoke() ?? TimeSpan.Zero);
+        tick.Tick += (_, _) => clock.Text = elapsed?.Invoke() is { } time && time > TimeSpan.Zero ? Duration(time) : "Starting…";
     }
 
     public event EventHandler? Record;

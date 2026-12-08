@@ -28,6 +28,7 @@ public sealed record NaviSettings
     public string? SaveFolder { get; init; }
     public bool RecordMicrophone { get; init; }
     public bool RecordComputerAudio { get; init; } = true;
+    public bool RecordShowClicks { get; init; }
 }
 
 public sealed partial class SettingsStore

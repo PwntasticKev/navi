@@ -189,7 +189,8 @@ public sealed class SettingsWindow : Window
             Row("Save Folder", folder, buttons, ChooseSaveFolder));
         Group("Recording",
             Toggle("Record Computer Audio", "Sound playing on this PC goes into recordings", s.RecordComputerAudio, x => x with { RecordComputerAudio = !x.RecordComputerAudio }),
-            Toggle("Record Microphone", "Also the Mic button in the record bar", s.RecordMicrophone, x => x with { RecordMicrophone = !x.RecordMicrophone }));
+            Toggle("Record Microphone", "Also the Mic button in the record bar", s.RecordMicrophone, x => x with { RecordMicrophone = !x.RecordMicrophone }),
+            Toggle("Show Clicks in Recordings", "A ring where you click", s.RecordShowClicks, x => x with { RecordShowClicks = !x.RecordShowClicks }));
     }
 
     private void TalkToTypePage()

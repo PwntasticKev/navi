@@ -13,7 +13,7 @@ public sealed class NaviApp : IDisposable
         [MenuCommand.AllInOne, MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.CaptureText, MenuCommand.ScrollingCapture, MenuCommand.SelfTimer, MenuCommand.Timer3, MenuCommand.Timer5, MenuCommand.Timer10, MenuCommand.RecordScreen, MenuCommand.StopRecording, MenuCommand.CloseAllCards, MenuCommand.UnlockPinnedShots, MenuCommand.ClosePinnedShots, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
 
     private static readonly HashSet<NaviAction> BuiltKeys =
-        [NaviAction.AllInOne, NaviAction.PickColor, NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.CaptureText, NaviAction.ScrollingCapture, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
+        [NaviAction.AllInOne, NaviAction.PickColor, NaviAction.PasteLastDictation, NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.CaptureText, NaviAction.ScrollingCapture, NaviAction.Record, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
 
     private static readonly TimeSpan MenuFade = TimeSpan.FromMilliseconds(150);
 
@@ -141,11 +141,11 @@ public sealed class NaviApp : IDisposable
         if (hotKeys is null || keyboardHook is null) return;
         hotKeys.UnregisterAll();
         var plan = HotKeyPlan.For(settings.Current, BuiltKeys);
-        foreach (var key in plan.Where(k => k.Route == KeyRoute.HotKey)) hotKeys.Register(key.Action, key.Shortcut);
+        foreach (var key in plan.Where(k => k.Route == KeyRoute.HotKey && (k.Action != NaviAction.PasteLastDictation || settings.Current.TalkToType))) hotKeys.Register(key.Action, key.Shortcut);
         keyboardHook.Set(plan.Where(k => k.Route == KeyRoute.Hook).Select(k => (k.Action, k.Shortcut)));
         var talk = settings.Current;
         keyboardHook.SetTalkKey(talk.TalkToType ? (talk.TalkKey == TalkKey.RightAlt ? 0xA5u : 0xA3u) : 0u);
-        if (talk.TalkToType) dictation?.Prepare(download: false);
+        if (talk.TalkToType) dictation?.Prepare(download: false, delayMs: 20_000);
     }
 
     private void OnHotKey(NaviAction action)
@@ -166,6 +166,9 @@ public sealed class NaviApp : IDisposable
             case NaviAction.AllInOne:
                 open?.CloseAll();
                 CaptureAllInOne();
+                break;
+            case NaviAction.PasteLastDictation:
+                if (dictation is not null) _ = dictation.PasteLast();
                 break;
             case NaviAction.PickColor:
                 open?.CloseAll();
@@ -392,7 +395,7 @@ public sealed class NaviApp : IDisposable
     }
 
     private ScreenRecorder PrepareRecorder(PixelRect area) =>
-        ScreenRecorder.Prepare(area, NewRecordingPath(), settings.Current.RecordComputerAudio, settings.Current.RecordMicrophone);
+        ScreenRecorder.Prepare(area, NewRecordingPath(), settings.Current.RecordComputerAudio, settings.Current.RecordMicrophone, settings.Current.RecordShowClicks);
 
     private static string NewRecordingPath()
     {
@@ -413,7 +416,16 @@ public sealed class NaviApp : IDisposable
         tray?.SetRecording(false);
         try
         {
-            var result = await current.Stop().ConfigureAwait(true);
+            Recording result;
+            try
+            {
+                result = await current.Stop().ConfigureAwait(true);
+            }
+            catch (TaskCanceledException)
+            {
+                Toast.Show("The recording stopped before it started", Forms.Cursor.Position);
+                return;
+            }
             var item = inbox.MoveFileIn(result.Path, "mp4", CaptureKind.Recording);
             var thumb = result.Thumbnail;
             var thumbnail = System.Windows.Media.Imaging.BitmapSource.Create(thumb.Width, thumb.Height, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, thumb.Pixels, thumb.Width * 4);
