@@ -1,4 +1,5 @@
 
+using System.IO;
 using System.Windows;
 using Navi.Core;
 using Forms = System.Windows.Forms;
@@ -25,7 +26,9 @@ public sealed class NaviApp : IDisposable
     private NaviPopup? open;
     private SettingsWindow? settingsWindow;
     private AreaOverlay? overlay;
-    private (Frame Frozen, Frame Dim)? area;
+    private (Frame Frozen, Frame Dim, PixelRect Screen)? area;
+    private CornerCards? cards;
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<CornerCard, string> savedFiles = [];
 
     public NaviApp(Application application)
     {
@@ -47,6 +50,8 @@ public sealed class NaviApp : IDisposable
         overlay = new AreaOverlay();
         overlay.Selected += (_, rect) => OnAreaSelected(rect);
         overlay.Cancelled += (_, _) => OnAreaCancelled();
+        cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer });
+        application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => cards?.Warm());
         ScreenGrabber.Warm();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
         RegisterHotKeys();
@@ -64,6 +69,7 @@ public sealed class NaviApp : IDisposable
         open?.Close();
         settingsWindow?.Close();
         overlay?.Dispose();
+        cards?.CloseAll();
         OnAreaCancelled();
         keyboardHook?.Dispose();
         hotKeys?.Dispose();
@@ -116,23 +122,24 @@ public sealed class NaviApp : IDisposable
         Timing.Log("select → frozen", started);
         var dim = frozen.Dimmed(AreaOverlay.DimKeep);
         Timing.Log("select → dimmed", started);
-        area = (frozen, dim);
+        area = (frozen, dim, screen);
         overlay.Begin(frozen, dim, screen, started);
     }
 
     private void OnAreaSelected(PixelRect rect)
     {
         if (area is not { } current) return;
-        var (frozen, dim) = current;
+        var (frozen, dim, origin) = current;
         area = null;
         dim.Dispose();
-        _ = KeepAsync(frozen, rect, Timing.Now, "shot");
+        var onScreen = new PixelRect(rect.X + origin.X, rect.Y + origin.Y, rect.Width, rect.Height);
+        _ = KeepAsync(frozen, rect, ScreenCapture.DisplayOf(onScreen), Timing.Now, "shot");
     }
 
     private void OnAreaCancelled()
     {
         if (area is not { } current) return;
-        var (frozen, dim) = current;
+        var (frozen, dim, _) = current;
         area = null;
         dim.Dispose();
         frozen.Dispose();
@@ -145,7 +152,7 @@ public sealed class NaviApp : IDisposable
         var display = ScreenCapture.DisplayUnderMouse;
         var frame = Frame.Grab(display);
         Timing.Log("fullscreen → grabbed", started);
-        _ = KeepAsync(frame, new PixelRect(0, 0, display.Width, display.Height), started, "fullscreen");
+        _ = KeepAsync(frame, new PixelRect(0, 0, display.Width, display.Height), display, started, "fullscreen");
     }
 
     private static long PressedAt()
@@ -155,23 +162,32 @@ public sealed class NaviApp : IDisposable
         return at != 0 && now - at < System.Diagnostics.Stopwatch.Frequency ? at : now;
     }
 
-    private async Task KeepAsync(Frame frame, PixelRect rect, long started, string label)
+    private async Task KeepAsync(Frame frame, PixelRect rect, PixelRect display, long started, string label)
     {
+        Task<byte[]>? encoding = null;
         try
         {
             var copy = settings.Current.CopyToClipboard;
-            var (png, clip) = await Task.Run(() =>
-            {
-                var png = frame.Png(rect);
-                return (png, copy ? ClipboardShot.Prepare(frame, rect, png) : null);
-            }).ConfigureAwait(true);
-            Timing.Log($"{label} → png", started);
+            var thumbTask = Task.Run(() => frame.Thumbnail(rect, (int)(CornerCards.Width * 3), (int)(CornerCards.Height * 3)));
+            var clipTask = Task.Run(() => copy ? ClipboardShot.Prepare(frame, rect) : null);
+            await Task.WhenAll(thumbTask, clipTask).ConfigureAwait(true);
+            var thumb = thumbTask.Result;
+            var clip = clipTask.Result;
+            encoding = Task.Run(() => frame.Png(rect));
+            var thumbnail = System.Windows.Media.Imaging.BitmapSource.Create(thumb.Width, thumb.Height, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, thumb.Pixels, thumb.Width * 4);
+            thumbnail.Freeze();
+            var shot = new CardShot(encoding, thumbnail, DateTimeOffset.Now, display);
+            cards?.Show(shot);
+            Timing.Log($"{label} → card", started);
             if (clip is not null && hotKeys is not null)
             {
                 clip.Set(hotKeys.Handle);
                 Timing.Log($"{label} → clipboard", started);
             }
-            inbox.AddFile(png, "png", CaptureKind.Screenshot, deduplicate: false);
+            var png = await encoding.ConfigureAwait(true);
+            Timing.Log($"{label} → png", started);
+            if (clip is not null && hotKeys is not null) ClipboardShot.AddPng(hotKeys.Handle, clip.Sequence, png);
+            shot.InboxId = inbox.AddFile(png, "png", CaptureKind.Screenshot, deduplicate: false)?.Id;
             Timing.Log($"{label} → saved", started);
         }
 #pragma warning disable CA1031
@@ -182,8 +198,50 @@ public sealed class NaviApp : IDisposable
         }
         finally
         {
-            frame.Dispose();
+            if (encoding is null || encoding.IsCompleted) frame.Dispose();
+            else _ = encoding.ContinueWith(_ => frame.Dispose(), TaskScheduler.Default);
         }
+    }
+
+    private void CopyCard(CornerCard card)
+    {
+        if (hotKeys is null) return;
+        ClipboardShot.FromPng(card.Shot.Png.Result).Set(hotKeys.Handle);
+        if (card.Shot.InboxId is { } id) inbox.Touch(id);
+        card.ShowCopied();
+        if (!System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.LeftAlt) && !System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.RightAlt)) cards?.Close(card);
+    }
+
+    private string? SaveCard(CornerCard card, bool close)
+    {
+        if (savedFiles.TryGetValue(card, out var saved) && File.Exists(saved))
+        {
+            if (close) cards?.Close(card);
+            return saved;
+        }
+        var folder = CaptureFiles.SaveFolder(settings.Current.SaveFolder, ScreenCapture.ScreenshotsFolder(), Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var path = CaptureFiles.UniquePath(folder, CaptureFiles.FileName(card.Shot.CreatedAt.ToLocalTime(), "png"), File.Exists);
+            File.WriteAllBytes(path, card.Shot.Png.Result);
+            savedFiles.AddOrUpdate(card, path);
+            if (close) cards?.Close(card);
+            return path;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            ErrorLog.Write($"Could not save the shot: {error.Message}");
+            System.Media.SystemSounds.Beep.Play();
+            return null;
+        }
+    }
+
+    private void ShowCardInExplorer(CornerCard card)
+    {
+        var path = SaveCard(card, close: false);
+        if (path is null) return;
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = false })?.Dispose();
     }
 
     private static void AfterMenuCloses(Action action)
