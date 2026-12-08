@@ -257,26 +257,42 @@ public sealed unsafe class DesktopDuplication : IDisposable
                 var width = Desktop.Width;
                 var height = Desktop.Height;
                 var desktop = Desktop;
-                Parallel.For(0, part.Height, row =>
+                const int Tile = 32;
+                var tiles = (part.Height + Tile - 1) / Tile;
+                Parallel.For(0, tiles, tile =>
                 {
-                    var y = part.Y + row - desktop.Y;
+                    var firstRow = tile * Tile;
+                    var lastRow = Math.Min(part.Height, firstRow + Tile);
                     var x0 = part.X - desktop.X;
-                    var dest = (uint*)(output + ((part.Y + row - frameRect.Y) * stride) + ((part.X - frameRect.X) * 4L));
                     if (rotation <= 1)
                     {
-                        Buffer.MemoryCopy(source + (y * pitch) + (x0 * 4L), dest, part.Width * 4L, part.Width * 4L);
+                        for (var row = firstRow; row < lastRow; row++)
+                        {
+                            var y = part.Y + row - desktop.Y;
+                            var dest = output + ((part.Y + row - frameRect.Y) * stride) + ((part.X - frameRect.X) * 4L);
+                            Buffer.MemoryCopy(source + (y * pitch) + (x0 * 4L), dest, part.Width * 4L, part.Width * 4L);
+                        }
                         return;
                     }
-                    for (var i = 0; i < part.Width; i++)
+                    for (var firstColumn = 0; firstColumn < part.Width; firstColumn += Tile)
                     {
-                        var x = x0 + i;
-                        var (tx, ty) = rotation switch
+                        var lastColumn = Math.Min(part.Width, firstColumn + Tile);
+                        for (var row = firstRow; row < lastRow; row++)
                         {
-                            2 => (y, width - 1 - x),
-                            3 => (width - 1 - x, height - 1 - y),
-                            _ => (height - 1 - y, x),
-                        };
-                        dest[i] = *(uint*)(source + (ty * pitch) + (tx * 4L));
+                            var y = part.Y + row - desktop.Y;
+                            var dest = (uint*)(output + ((part.Y + row - frameRect.Y) * stride) + ((part.X - frameRect.X) * 4L));
+                            for (var i = firstColumn; i < lastColumn; i++)
+                            {
+                                var x = x0 + i;
+                                var (tx, ty) = rotation switch
+                                {
+                                    2 => (y, width - 1 - x),
+                                    3 => (width - 1 - x, height - 1 - y),
+                                    _ => (height - 1 - y, x),
+                                };
+                                dest[i] = *(uint*)(source + (ty * pitch) + (tx * 4L));
+                            }
+                        }
                     }
                 });
             }

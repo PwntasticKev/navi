@@ -10,7 +10,9 @@ public sealed unsafe partial class MediaWriter : IDisposable
     private static readonly Guid Video = new("73646976-0000-0010-8000-00aa00389b71");
     private static readonly Guid Subtype = new("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
     private static readonly Guid H264 = new("34363248-0000-0010-8000-00aa00389b71");
-    private static readonly Guid Rgb32 = new("00000016-0000-0010-8000-00aa00389b71");
+    private static readonly Guid Nv12Format = new("3231564e-0000-0010-8000-00aa00389b71");
+    private static readonly Guid YuvMatrix = new("3e23d450-2c75-4d25-a00e-b91670d12327");
+    private static readonly Guid NominalRange = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
     private static readonly Guid AverageBitrate = new("20332624-fb0d-4d9e-bd0d-cbf6786c102e");
     private static readonly Guid InterlaceMode = new("e2724bb8-e676-4806-b4b2-a8d6efb44ccd");
     private static readonly Guid FrameSize = new("1652c33d-d6b2-4012-b834-72030849a37d");
@@ -18,7 +20,6 @@ public sealed unsafe partial class MediaWriter : IDisposable
     private static readonly Guid PixelAspect = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
     private static readonly Guid DefaultStride = new("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
     private static readonly Guid HardwareTransforms = new("a634a91c-822b-41b9-a494-4de4643612b0");
-    private static readonly Guid DisableThrottling = new("08b845d8-2b74-4afe-9d53-be16d2d5ae4f");
     private static readonly Guid Audio = new("73647561-0000-0010-8000-00aa00389b71");
     private static readonly Guid Aac = new("00001610-0000-0010-8000-00aa00389b71");
     private static readonly Guid Pcm = new("00000001-0000-0010-8000-00aa00389b71");
@@ -63,12 +64,13 @@ public sealed unsafe partial class MediaWriter : IDisposable
         {
             Check(MFCreateAttributes(&attributes, 2), "MFCreateAttributes");
             SetUInt32(attributes, HardwareTransforms, 1);
-            SetUInt32(attributes, DisableThrottling, 1);
             fixed (char* url = path) Check(MFCreateSinkWriterFromURL(url, IntPtr.Zero, attributes, &writer), "MFCreateSinkWriterFromURL");
 
             Check(MFCreateMediaType(&output), "MFCreateMediaType");
             SetGuid(output, MajorType, Video);
             SetGuid(output, Subtype, H264);
+            SetUInt32(output, YuvMatrix, 1);
+            SetUInt32(output, NominalRange, 2);
             SetUInt32(output, AverageBitrate, Bitrate(width, height, fps));
             SetUInt32(output, InterlaceMode, 2);
             SetUInt64(output, FrameSize, ((ulong)width << 32) | (uint)height);
@@ -79,12 +81,14 @@ public sealed unsafe partial class MediaWriter : IDisposable
 
             Check(MFCreateMediaType(&input), "MFCreateMediaType");
             SetGuid(input, MajorType, Video);
-            SetGuid(input, Subtype, Rgb32);
+            SetGuid(input, Subtype, Nv12Format);
+            SetUInt32(input, YuvMatrix, 1);
+            SetUInt32(input, NominalRange, 2);
             SetUInt32(input, InterlaceMode, 2);
             SetUInt64(input, FrameSize, ((ulong)width << 32) | (uint)height);
             SetUInt64(input, FrameRate, ((ulong)fps << 32) | 1);
             SetUInt64(input, PixelAspect, (1UL << 32) | 1);
-            SetUInt32(input, DefaultStride, (uint)(width * 4));
+            SetUInt32(input, DefaultStride, (uint)width);
             Check(((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, IntPtr, int>)Method(writer, 4))(writer, stream, input, IntPtr.Zero), "SetInputMediaType");
             uint? audio = withAudio ? AddAudio(writer) : null;
             Check(((delegate* unmanaged[Stdcall]<IntPtr, int>)Method(writer, 5))(writer), "BeginWriting");
@@ -104,7 +108,7 @@ public sealed unsafe partial class MediaWriter : IDisposable
     public void Write(Frame frame, long time)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        var length = (uint)(width * height * 4);
+        var length = (uint)Navi.Core.Nv12.Size(width, height);
         IntPtr buffer = IntPtr.Zero, sample = IntPtr.Zero;
         try
         {
@@ -112,11 +116,7 @@ public sealed unsafe partial class MediaWriter : IDisposable
             byte* target;
             uint max, current;
             Check(((delegate* unmanaged[Stdcall]<IntPtr, byte**, uint*, uint*, int>)Method(buffer, 3))(buffer, &target, &max, &current), "Lock");
-            var rowBytes = width * 4;
-            for (var y = 0; y < height; y++)
-            {
-                Buffer.MemoryCopy((byte*)frame.Bits + ((long)y * frame.Stride), target + ((long)y * rowBytes), rowBytes, rowBytes);
-            }
+            Navi.Core.Nv12.FromBgra((byte*)frame.Bits, frame.Stride, width, height, target);
             ((delegate* unmanaged[Stdcall]<IntPtr, int>)Method(buffer, 4))(buffer);
             ((delegate* unmanaged[Stdcall]<IntPtr, uint, int>)Method(buffer, 6))(buffer, length);
             Check(MFCreateSample(&sample), "MFCreateSample");

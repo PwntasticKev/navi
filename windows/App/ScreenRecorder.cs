@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -169,10 +170,12 @@ public sealed partial class ScreenRecorder
     {
         _ = TimeBeginPeriod(1);
         MediaWriter? writer = null;
-        Frame? frame = null;
+        Frame? first = null;
+        Frame? second = null;
         try
         {
-            frame = Frame.Blank(area.Width, area.Height);
+            first = Frame.Blank(area.Width, area.Height);
+            second = Frame.Blank(area.Width, area.Height);
             var made = Timing.Now;
             AudioCapture.EnsureCom();
             writer = MediaWriter.Create(path, area.Width, area.Height, FramesPerSecond, computerAudio || microphone);
@@ -193,24 +196,48 @@ public sealed partial class ScreenRecorder
             }
             var frameTicks = MediaWriter.TicksPerSecond / FramesPerSecond;
             var interval = Stopwatch.Frequency / FramesPerSecond;
+            using var free = new BlockingCollection<Frame>(2) { first, second };
+            using var ready = new BlockingCollection<(Frame Frame, long Time)>(2);
+            long written = 0;
+            Frame last = first;
+            var encoder = Task.Factory.StartNew(() =>
+            {
+                foreach (var (shot, time) in ready.GetConsumingEnumerable())
+                {
+                    writer.Write(shot, time);
+                    written++;
+                    MixAudio(writer, false);
+                    last = shot;
+                    free.Add(shot);
+                }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             startedAt = Stopwatch.GetTimestamp();
             long index = 0;
-            while (!stopping)
+            try
             {
-                var due = startedAt + (index * interval);
-                var wait = due - Stopwatch.GetTimestamp();
-                if (wait > 0) Thread.Sleep(TimeSpan.FromSeconds((double)wait / Stopwatch.Frequency));
-                frame.Fill(area);
-                if (showClicks) DrawClicks(frame);
-                DrawCursor(frame, area);
-                writer.Write(frame, index * frameTicks);
-                MixAudio(writer, false);
-                var now = (Stopwatch.GetTimestamp() - startedAt) / interval;
-                index = Math.Max(index + 1, now);
+                while (!stopping && !encoder.IsCompleted)
+                {
+                    var due = startedAt + (index * interval);
+                    var wait = due - Stopwatch.GetTimestamp();
+                    if (wait > 0) Thread.Sleep(TimeSpan.FromSeconds((double)wait / Stopwatch.Frequency));
+                    if (!free.TryTake(out var shot, 1000)) break;
+                    shot.Fill(area);
+                    if (showClicks) DrawClicks(shot);
+                    DrawCursor(shot, area);
+                    ready.Add((shot, index * frameTicks));
+                    var now = (Stopwatch.GetTimestamp() - startedAt) / interval;
+                    index = Math.Max(index + 1, now);
+                }
+            }
+            finally
+            {
+                ready.CompleteAdding();
+                encoder.Wait();
             }
             MixAudio(writer, true);
             var duration = TimeSpan.FromTicks(index * frameTicks);
-            if (index == 0)
+            Timing.LogMilliseconds($"record → {written} frames written of {index} ({written * 100 / Math.Max(1, index)}%), length", duration.TotalMilliseconds);
+            if (written == 0)
             {
                 writer.Dispose();
                 writer = null;
@@ -218,8 +245,10 @@ public sealed partial class ScreenRecorder
                 done.TrySetCanceled();
                 return;
             }
+            var finishing = Timing.Now;
             writer.Finish();
-            var thumbnail = frame.Thumbnail(new PixelRect(0, 0, area.Width, area.Height), 660, 420);
+            Timing.Log("record → finished file", finishing);
+            var thumbnail = last.Thumbnail(new PixelRect(0, 0, area.Width, area.Height), 660, 420);
             done.TrySetResult(new Recording(path, duration, thumbnail, area));
         }
 #pragma warning disable CA1031
@@ -233,7 +262,8 @@ public sealed partial class ScreenRecorder
         {
             foreach (var source in sources) source.Dispose();
             writer?.Dispose();
-            frame?.Dispose();
+            first?.Dispose();
+            second?.Dispose();
             _ = TimeEndPeriod(1);
         }
     }
