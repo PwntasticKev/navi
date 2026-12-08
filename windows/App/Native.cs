@@ -327,4 +327,16 @@ internal static partial class Native
         var monitor = MonitorFromPoint(((long)y << 32) | (uint)x, 2);
         return GetDpiForMonitor(monitor, 0, out var dpi, out _) >= 0 && dpi > 0 ? dpi : 96;
     }
+
+    [LibraryImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+    public static partial IntPtr ForegroundWindow();
+
+    public static void SendPaste()
+    {
+        var ctrlHeld = IsDown(VkControl);
+        if (!ctrlHeld) keybd_event(VkControl, 0, 0, 0);
+        keybd_event(0x56, 0, 0, 0);
+        keybd_event(0x56, 0, KeyEventKeyUp, 0);
+        if (!ctrlHeld) keybd_event(VkControl, 0, KeyEventKeyUp, 0);
+    }
 }

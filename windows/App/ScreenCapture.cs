@@ -274,12 +274,46 @@ public sealed class ClipboardShot
             Native.EmptyClipboard();
             if (dib != IntPtr.Zero && Native.SetClipboardData(Native.CfDib, dib) != IntPtr.Zero) dib = IntPtr.Zero;
             if (png != IntPtr.Zero && Native.SetClipboardData(PngFormat, png) != IntPtr.Zero) png = IntPtr.Zero;
+            MarkOwn();
         }
         finally
         {
             Native.CloseClipboard();
             Sequence = Native.GetClipboardSequenceNumber();
             Free();
+        }
+    }
+
+    public static void MarkOwn()
+    {
+        var marker = Native.GlobalBytes(1, target => target[0] = 1);
+        if (Native.SetClipboardData(ClipboardWatcher.OwnFormat, marker) == IntPtr.Zero) Native.GlobalFree(marker);
+    }
+
+    public static void SetText(IntPtr owner, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var bytes = (text.Length + 1) * 2;
+        var memory = Native.GlobalBytes(bytes, target =>
+        {
+            System.Runtime.InteropServices.MemoryMarshal.AsBytes(text.AsSpan()).CopyTo(target);
+            target[^2] = 0;
+            target[^1] = 0;
+        });
+        if (!Open(owner))
+        {
+            Native.GlobalFree(memory);
+            return;
+        }
+        try
+        {
+            Native.EmptyClipboard();
+            if (Native.SetClipboardData(13, memory) == IntPtr.Zero) Native.GlobalFree(memory);
+            MarkOwn();
+        }
+        finally
+        {
+            Native.CloseClipboard();
         }
     }
 

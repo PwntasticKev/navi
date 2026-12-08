@@ -9,10 +9,10 @@ namespace Navi.App;
 public sealed class NaviApp : IDisposable
 {
     private static readonly HashSet<MenuCommand> Built =
-        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.Settings, MenuCommand.Quit];
+        [MenuCommand.CaptureArea, MenuCommand.CaptureFullscreen, MenuCommand.CloseAllCards, MenuCommand.OpenHistory, MenuCommand.Settings, MenuCommand.Quit];
 
     private static readonly HashSet<NaviAction> BuiltKeys =
-        [NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.MenuAtMouse];
+        [NaviAction.CaptureArea, NaviAction.CaptureFullscreen, NaviAction.OpenHistory, NaviAction.MenuAtMouse];
 
     private static readonly TimeSpan MenuFade = TimeSpan.FromMilliseconds(150);
 
@@ -28,6 +28,8 @@ public sealed class NaviApp : IDisposable
     private AreaOverlay? overlay;
     private (Frame Frozen, Frame Dim, PixelRect Screen)? area;
     private CornerCards? cards;
+    private ClipboardWatcher? clipboard;
+    private HistoryPicker? picker;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<CornerCard, string> savedFiles = [];
 
     public NaviApp(Application application)
@@ -43,6 +45,7 @@ public sealed class NaviApp : IDisposable
     {
         tray = new TrayIcon(NaviPaths.AppName(Program.IsDev));
         tray.Clicked += (_, at) => Toggle(() => ShowMenu(at));
+        clipboard = new ClipboardWatcher(inbox);
         hotKeys = new HotKeys();
         hotKeys.Pressed += (_, action) => OnHotKey(action);
         keyboardHook = new KeyboardHook(application.Dispatcher);
@@ -73,6 +76,8 @@ public sealed class NaviApp : IDisposable
         cards?.CloseAll();
         OnAreaCancelled();
         keyboardHook?.Dispose();
+        picker?.Close();
+        clipboard?.Dispose();
         hotKeys?.Dispose();
         tray?.Dispose();
     }
@@ -108,6 +113,10 @@ public sealed class NaviApp : IDisposable
             case NaviAction.CaptureFullscreen:
                 open?.CloseAll();
                 CaptureFullscreen();
+                break;
+            case NaviAction.OpenHistory:
+                open?.CloseAll();
+                ToggleHistory();
                 break;
             default:
                 break;
@@ -207,6 +216,44 @@ public sealed class NaviApp : IDisposable
         }
     }
 
+    private void ToggleHistory()
+    {
+        if (picker is not null)
+        {
+            picker.Close();
+            return;
+        }
+        var target = Native.ForegroundWindow();
+        var next = new HistoryPicker(inbox, Forms.Cursor.Position, item => PasteItem(item, target));
+        next.Closed += (_, _) => { if (picker == next) picker = null; };
+        picker = next;
+        next.Show();
+    }
+
+    private void PasteItem(CaptureItem item, IntPtr target)
+    {
+        if (clipboard is null) return;
+        if (item.Text is not null)
+        {
+            ClipboardShot.SetText(clipboard.Handle, item.Text);
+        }
+        else
+        {
+            var data = inbox.FileData(item.Id);
+            if (data is null) return;
+            ClipboardShot.FromPng(data).Set(clipboard.Handle);
+        }
+        inbox.Touch(item.Id);
+        if (target != IntPtr.Zero) Native.BringToFront(target);
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            Native.SendPaste();
+        };
+        timer.Start();
+    }
+
     private void CopyCard(CornerCard card)
     {
         if (hotKeys is null) return;
@@ -304,6 +351,12 @@ public sealed class NaviApp : IDisposable
                 break;
             case MenuCommand.CaptureFullscreen:
                 AfterMenuCloses(CaptureFullscreen);
+                break;
+            case MenuCommand.CloseAllCards:
+                cards?.CloseAll();
+                break;
+            case MenuCommand.OpenHistory:
+                AfterMenuCloses(ToggleHistory);
                 break;
             case MenuCommand.Settings:
                 application.Dispatcher.BeginInvoke(() => ShowSettings());

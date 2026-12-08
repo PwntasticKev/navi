@@ -23,7 +23,7 @@ public static class HotKeyPlan
                 if (settings.BorrowScreenshotKeys) keys.Add(new(action, shortcut, KeyRoute.Hook));
                 continue;
             }
-            keys.Add(new(action, shortcut, KeyRoute.HotKey));
+            keys.Add(new(action, shortcut, shortcut.Modifiers.HasFlag(KeyModifiers.Win) ? KeyRoute.Hook : KeyRoute.HotKey));
         }
         return keys;
     }

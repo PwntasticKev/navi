@@ -81,3 +81,17 @@ public sealed class CaptureKeysTests
     [Fact]
     public void SizeLabelUsesPixels() => Assert.Equal("640 × 480", Selection.SizeLabel(new PixelRect(3, 4, 640, 480)));
 }
+
+public class HistoryKeyTests
+{
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Win_V_goes_through_the_hook_whatever_the_screenshot_setting(bool borrow)
+    {
+        var keys = HotKeyPlan.For(new NaviSettings { BorrowScreenshotKeys = borrow }, new HashSet<NaviAction> { NaviAction.OpenHistory });
+        var key = Assert.Single(keys);
+        Assert.Equal(KeyRoute.Hook, key.Route);
+        Assert.Equal("Win+V", key.Shortcut.Display);
+    }
+}
