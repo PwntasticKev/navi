@@ -655,10 +655,10 @@ A second native app with the same features, look, and behavior, under `windows/`
 feature map (Mac way and Windows way for every feature), the key map, steps W0 to W7,
 and decisions D1 to D10. All ten recommendations were approved on 2026-11-16.
 
-Status: **W0 in progress; W1, W2, and a first part of W6 built.** `Navi.Core` (history,
-settings, key map, key plan, selection math, magnifier placement, history filter, PNG
-encoder, file names, menu model) is built and tested. Checked on a Windows 11 PC with
-4K and portrait 150% displays:
+Status: **W0 in progress; W1 and W2 built; W3, W4, and W6 partly built.** `Navi.Core`
+(history, settings, key map, key plan, selection math, magnifier placement, history
+filter, PNG encoder, file names, markup geometry, menu model) is built and tested. All
+of the below was checked on a Windows 11 PC with 4K and portrait 150% displays:
 
 - **Capture (W2):** `Win+Shift+S` freezes every display and dims it. The window under
   the cursor is spotlit with a purple ring and an app name and size pill that glides
@@ -666,27 +666,39 @@ encoder, file names, menu model) is built and tested. Checked on a Windows 11 PC
   is not built), a drag takes an area, Space switches to window mode, Esc or right
   click cancels. The magnifier follows the cursor (`MagnifierPlacement`). `PrtSc` takes
   the display under the mouse. Shots copy to the clipboard (CF_DIB first, PNG added
-  when encoded), save a `screenshot` item, and show a corner card (`CornerCards`:
-  Copy, Save, Show in Explorer, Close, Ctrl+C/S/W while hovered, drag out, right-click
-  menu). Cards and pickers are `WDA_EXCLUDEFROMCAPTURE`, so they never show in a shot.
+  when encoded), save a `screenshot` item, and show a corner card (`CornerCards`: Copy,
+  Save, Pin, Annotate, Show in Explorer, Close, Ctrl+C/S/P/E/W while hovered, drag out,
+  right-click menu with Copy Text). Cards, pins, pickers, bars, and toasts are
+  `WDA_EXCLUDEFROMCAPTURE`, so they never show in a shot. Hide Desktop Icons hides the
+  real icons for the grab (D8).
+- **All-in-one (`Ctrl+PrtSc`):** the Mac bar with Area, Window, Fullscreen, Text, Record,
+  Timer, and Cancel (`AllInOneBar`). Scrolling and Color are not in it yet.
+- **Extras (W4, part):** pin to screen (`PinBoard`), Capture Text on
+  `Ctrl+Alt+Shift+T` with Windows OCR (D7, `TextRecognizer`), self-timer (`Countdown`),
+  Pick Color on `Ctrl+Alt+Shift+C`, toasts (`Toast`).
+- **Markup (W3, part):** `MarkupEditor` has every Mac tool and letter, the eight
+  colors, three sizes, select, move, delete, restyle, undo and redo; Done updates the
+  history item and the card. Not built: resize handles, rotate, flip, resize, combine,
+  `.navi` files, and editing in place.
 - **History (W1):** `ClipboardWatcher` keeps text and images (skips Navi's own
   `Navi.Own` copies and password manager items). `Win+V` opens `HistoryPicker` at the
   mouse with the Maccy keys, scope chips, and a preview; Enter pastes into the window
   that was in front.
-- **Recording (W6, first part):** `Ctrl+Alt+Shift+5` picks an area, shows the record
-  bar, and records H.264 MP4 at 30 fps with the cursor (`ScreenRecorder`,
-  `MediaWriter` over Media Foundation). The tray icon turns into a stop button. No
-  audio, camera, click overlays, GIF, or trim yet.
+- **Recording (W6, part):** `Ctrl+Alt+Shift+5` picks an area, shows the record bar
+  (Mic, Fullscreen, size, Record), and records H.264 MP4 at 30 fps with the cursor and
+  AAC sound (computer audio and the mic, mixed) through Media Foundation
+  (`ScreenRecorder`, `MediaWriter`, `AudioCapture`). The tray icon turns into a stop
+  button. No camera, click and key overlays, GIF, or trim yet.
 
 Speed: the screen is read with DXGI desktop duplication (`DesktopDuplication`, GDI
 `BitBlt` fallback, closed after 10 idle minutes), the keyboard hook has its own
-thread, PNGs encode in parallel row bands, and everything after the grab runs off the
-UI thread. Each step logs to `timing.log` in the data folder (`Timing`). Numbers are in
-`docs/performance.md`.
+thread, PNGs encode in parallel row bands, the area picker redraws only what changed,
+and everything after the grab runs off the UI thread. Each step logs to `timing.log`
+in the data folder (`Timing`). Numbers are in `docs/performance.md`.
 
-Not built yet: markup editor (W3), extras, scrolling, background (W4), talk to type
-(W5), recording audio and the rest of W6, the all-in-one bar, and Settings for the
-save folder.
+Not built yet: talk to type (W5), scrolling capture and the background tool (W4), the
+rest of W3 and W6, and changing shortcuts in Settings. The app targets
+`net10.0-windows10.0.22621.0` for the WinRT OCR API.
 
 - **Stack (D1):** C# on .NET 10 with WPF, UI written in code (no XAML), Win32 through
   `LibraryImport` for now. Windows 11 22H2 and later, x64 and ARM64 (D9).
