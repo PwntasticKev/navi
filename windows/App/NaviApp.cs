@@ -73,7 +73,7 @@ public sealed class NaviApp : IDisposable
         overlay.Selected += (_, rect) => OnAreaSelected(rect);
         overlay.Cancelled += (_, _) => OnAreaCancelled();
         overlay.ColorPicked += (_, color) => OnColorPicked(color);
-        cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer, Pin = PinCard, CopyText = card => _ = CopyCardText(card), Annotate = card => _ = AnnotateCard(card) });
+        cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer, Pin = PinCard, CopyText = card => _ = CopyCardText(card), Annotate = card => _ = AnnotateCard(card), Background = card => _ = BackdropCard(card) });
         pins = new PinBoard(png => { if (hotKeys is not null) ClipboardShot.FromPng(png).Set(hotKeys.Handle); });
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => cards?.Warm());
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => HistoryPicker.Prefetch(inbox));
@@ -639,6 +639,17 @@ public sealed class NaviApp : IDisposable
         var display = card.Shot.Display;
         var scale = Native.DpiAt(display.X + (display.Width / 2), display.Y + (display.Height / 2)) / 96.0;
         var editor = new MarkupEditor(MarkupEditor.Decode(png), scale, edited => ApplyMarkup(card, edited));
+        editor.Show();
+        editor.Activate();
+    }
+
+    private async Task BackdropCard(CornerCard card)
+    {
+        if (card.Shot.VideoPath is not null) return;
+        var png = await card.Shot.Png.ConfigureAwait(true);
+        var display = card.Shot.Display;
+        var scale = Native.DpiAt(display.X + (display.Width / 2), display.Y + (display.Height / 2)) / 96.0;
+        var editor = new BackdropEditor(MarkupEditor.Decode(png), scale, edited => ApplyMarkup(card, edited));
         editor.Show();
         editor.Activate();
     }

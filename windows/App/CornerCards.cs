@@ -30,6 +30,8 @@ public sealed class CardActions
     public required Action<CornerCard> CopyText { get; init; }
 
     public required Action<CornerCard> Annotate { get; init; }
+
+    public required Action<CornerCard> Background { get; init; }
 }
 
 public sealed class CornerCards
@@ -129,6 +131,7 @@ public sealed class CornerCard : Window
     private MenuItem pinItem = null!;
     private MenuItem textItem = null!;
     private MenuItem editItem = null!;
+    private MenuItem backgroundItem = null!;
     private Button? editButton;
     private readonly BlurEffect blur = new() { Radius = 0 };
     private readonly TextBlock copyLabel = new() { Text = "Copy" };
@@ -210,6 +213,7 @@ public sealed class CornerCard : Window
         pinItem.Visibility = shot.VideoPath is null ? Visibility.Visible : Visibility.Collapsed;
         textItem.Visibility = pinItem.Visibility;
         editItem.Visibility = pinItem.Visibility;
+        backgroundItem.Visibility = pinItem.Visibility;
         if (editButton is not null) editButton.Visibility = pinItem.Visibility;
     }
 
@@ -460,6 +464,8 @@ public sealed class CornerCard : Window
         menu.Items.Add(pinItem);
         textItem = Item("Copy Text", () => actions.CopyText(this));
         menu.Items.Add(textItem);
+        backgroundItem = Item("Background…", () => actions.Background(this));
+        menu.Items.Add(backgroundItem);
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Show in Explorer", () => actions.ShowInExplorer(this)));
         menu.Items.Add(Item("Close", () => stack.Close(this)));
