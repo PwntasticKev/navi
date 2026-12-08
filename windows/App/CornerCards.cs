@@ -28,6 +28,8 @@ public sealed class CardActions
     public required Action<CornerCard> Pin { get; init; }
 
     public required Action<CornerCard> CopyText { get; init; }
+
+    public required Action<CornerCard> Annotate { get; init; }
 }
 
 public sealed class CornerCards
@@ -55,7 +57,7 @@ public sealed class CornerCards
         spare.Park();
     }
 
-    public void Show(CardShot shot)
+    public CornerCard Show(CardShot shot)
     {
         var card = spare ?? new CornerCard(actions, this);
         spare = null;
@@ -63,6 +65,7 @@ public sealed class CornerCards
         cards.Add(card);
         card.SlideIn(Slot(card));
         System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, Warm);
+        return card;
     }
 
     public void Close(CornerCard card)
@@ -108,6 +111,7 @@ public sealed class CornerCard : Window
     private const int KeySave = 2;
     private const int KeyClose = 3;
     private const int KeyPin = 4;
+    private const int KeyEdit = 5;
 
     private static readonly Brush CardBack = Frozen(new SolidColorBrush(Color.FromRgb(0x29, 0x29, 0x29)));
     private static readonly Brush CardEdge = Frozen(new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)));
@@ -124,6 +128,8 @@ public sealed class CornerCard : Window
     private Button? pinButton;
     private MenuItem pinItem = null!;
     private MenuItem textItem = null!;
+    private MenuItem editItem = null!;
+    private Button? editButton;
     private readonly BlurEffect blur = new() { Radius = 0 };
     private readonly TextBlock copyLabel = new() { Text = "Copy" };
     private System.Drawing.Point? pressedAt;
@@ -203,6 +209,8 @@ public sealed class CornerCard : Window
         if (pinButton is not null) pinButton.Visibility = shot.VideoPath is null ? Visibility.Visible : Visibility.Collapsed;
         pinItem.Visibility = shot.VideoPath is null ? Visibility.Visible : Visibility.Collapsed;
         textItem.Visibility = pinItem.Visibility;
+        editItem.Visibility = pinItem.Visibility;
+        if (editButton is not null) editButton.Visibility = pinItem.Visibility;
     }
 
     internal void Park()
@@ -281,6 +289,9 @@ public sealed class CornerCard : Window
                 case KeyClose:
                     stack.Close(this);
                     break;
+                case KeyEdit:
+                    if (Shot.VideoPath is null) actions.Annotate(this);
+                    break;
                 case KeyPin:
                     if (Shot.VideoPath is null) actions.Pin(this);
                     break;
@@ -304,6 +315,7 @@ public sealed class CornerCard : Window
             Native.RegisterHotKey(handle, KeySave, Native.ModControl | Native.ModNoRepeat, 0x53);
             Native.RegisterHotKey(handle, KeyClose, Native.ModControl | Native.ModNoRepeat, 0x57);
             Native.RegisterHotKey(handle, KeyPin, Native.ModControl | Native.ModNoRepeat, 0x50);
+            Native.RegisterHotKey(handle, KeyEdit, Native.ModControl | Native.ModNoRepeat, 0x45);
         }
         else
         {
@@ -311,6 +323,7 @@ public sealed class CornerCard : Window
             Native.UnregisterHotKey(handle, KeySave);
             Native.UnregisterHotKey(handle, KeyClose);
             Native.UnregisterHotKey(handle, KeyPin);
+            Native.UnregisterHotKey(handle, KeyEdit);
         }
     }
 
@@ -377,6 +390,8 @@ public sealed class CornerCard : Window
         layer.Children.Add(pinButton);
         layer.Children.Add(Circle("", "Close (Ctrl+W)", HorizontalAlignment.Right, VerticalAlignment.Top, () => stack.Close(this)));
         layer.Children.Add(Circle("", "Show in Explorer", HorizontalAlignment.Right, VerticalAlignment.Bottom, () => actions.ShowInExplorer(this)));
+        editButton = Circle("\uE70F", "Annotate (Ctrl+E)", HorizontalAlignment.Left, VerticalAlignment.Bottom, () => actions.Annotate(this));
+        layer.Children.Add(editButton);
         return layer;
     }
 
@@ -438,6 +453,8 @@ public sealed class CornerCard : Window
     {
         var menu = new ContextMenu();
         menu.Items.Add(Item("Copy", () => actions.Copy(this)));
+        editItem = Item("Annotate", () => actions.Annotate(this));
+        menu.Items.Add(editItem);
         menu.Items.Add(Item("Save", () => actions.Save(this)));
         pinItem = Item("Pin to Screen", () => actions.Pin(this));
         menu.Items.Add(pinItem);

@@ -70,7 +70,7 @@ public sealed class NaviApp : IDisposable
         overlay.Selected += (_, rect) => OnAreaSelected(rect);
         overlay.Cancelled += (_, _) => OnAreaCancelled();
         overlay.ColorPicked += (_, color) => OnColorPicked(color);
-        cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer, Pin = PinCard, CopyText = card => _ = CopyCardText(card) });
+        cards = new CornerCards(new CardActions { Copy = CopyCard, Save = card => SaveCard(card, close: true), ShowInExplorer = ShowCardInExplorer, Pin = PinCard, CopyText = card => _ = CopyCardText(card), Annotate = card => _ = AnnotateCard(card) });
         pins = new PinBoard(png => { if (hotKeys is not null) ClipboardShot.FromPng(png).Set(hotKeys.Handle); });
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => cards?.Warm());
         application.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => HistoryPicker.Prefetch(inbox));
@@ -523,7 +523,7 @@ public sealed class NaviApp : IDisposable
             var thumbnail = System.Windows.Media.Imaging.BitmapSource.Create(thumb.Width, thumb.Height, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, thumb.Pixels, thumb.Width * 4);
             thumbnail.Freeze();
             var shot = new CardShot(encoding, thumbnail, DateTimeOffset.Now, display);
-            cards?.Show(shot);
+            var card = cards?.Show(shot);
             Timing.Log($"{label} → card", started);
             if (clip is not null && hotKeys is not null)
             {
@@ -535,6 +535,7 @@ public sealed class NaviApp : IDisposable
             if (clip is not null && hotKeys is not null) ClipboardShot.AddPng(hotKeys.Handle, clip.Sequence, png);
             shot.InboxId = inbox.AddFile(png, "png", CaptureKind.Screenshot, deduplicate: false)?.Id;
             if (shot.InboxId is { } id) HistoryPicker.Remember(id, thumbnail);
+            if (card is not null && label == "shot" && settings.Current.EditAfterCapture) _ = AnnotateCard(card);
             Timing.Log($"{label} → saved", started);
         }
 #pragma warning disable CA1031
@@ -588,6 +589,34 @@ public sealed class NaviApp : IDisposable
             Native.SendPaste();
         };
         timer.Start();
+    }
+
+    private async Task AnnotateCard(CornerCard card)
+    {
+        if (card.Shot.VideoPath is not null) return;
+        var png = await card.Shot.Png.ConfigureAwait(true);
+        var display = card.Shot.Display;
+        var scale = Native.DpiAt(display.X + (display.Width / 2), display.Y + (display.Height / 2)) / 96.0;
+        var editor = new MarkupEditor(MarkupEditor.Decode(png), scale, edited => ApplyMarkup(card, edited));
+        editor.Show();
+        editor.Activate();
+    }
+
+    private void ApplyMarkup(CornerCard card, byte[] png)
+    {
+        var shot = card.Shot;
+        var image = MarkupEditor.Decode(png);
+        var factor = Math.Min(1.0, Math.Min(CornerCards.Width * 3 / image.PixelWidth, CornerCards.Height * 3 / image.PixelHeight));
+        var thumbnail = new System.Windows.Media.Imaging.TransformedBitmap(image, new System.Windows.Media.ScaleTransform(factor, factor));
+        thumbnail.Freeze();
+        card.Load(new CardShot(Task.FromResult(png), thumbnail, shot.CreatedAt, shot.Display) { InboxId = shot.InboxId });
+        savedFiles.Remove(card);
+        if (shot.InboxId is { } id)
+        {
+            inbox.UpdateFile(id, png);
+            HistoryPicker.Remember(id, thumbnail);
+        }
+        if (settings.Current.CopyToClipboard && hotKeys is not null) ClipboardShot.FromPng(png).Set(hotKeys.Handle);
     }
 
     private void PinCard(CornerCard card)
