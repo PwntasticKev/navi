@@ -476,7 +476,8 @@ public sealed class NaviApp : IDisposable
         {
             pickingForText = mode == AllInOneMode.Text;
             pickingForRecording = mode == AllInOneMode.Record;
-            overlay.SetPickWindows(mode != AllInOneMode.Text);
+            pickingForScroll = mode == AllInOneMode.Scroll;
+            overlay.SetPickWindows(mode is not (AllInOneMode.Text or AllInOneMode.Scroll));
             overlay.SetWindowMode(mode == AllInOneMode.Window);
         };
         bar.Fullscreen += (_, _) =>
@@ -486,6 +487,11 @@ public sealed class NaviApp : IDisposable
             _ = TimedFullscreen(timer);
         };
         bar.Cancel += (_, _) => overlay.Cancel();
+        bar.PickColor += (_, _) =>
+        {
+            overlay.Cancel();
+            CaptureArea(forColor: true);
+        };
         aioBar = bar;
         bar.Show();
     }

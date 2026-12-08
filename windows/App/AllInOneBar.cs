@@ -14,6 +14,7 @@ public enum AllInOneMode
     Area,
     Window,
     Text,
+    Scroll,
     Record,
 }
 
@@ -72,6 +73,8 @@ public sealed class AllInOneBar : Window
 
     public event EventHandler? Fullscreen;
 
+    public event EventHandler? PickColor;
+
     public event EventHandler? Cancel;
 
     public AllInOneMode Mode { get; private set; } = AllInOneMode.Area;
@@ -124,7 +127,9 @@ public sealed class AllInOneBar : Window
         row.Children.Add(Item("", "Window", "Capture a window (Space)", Mode == AllInOneMode.Window, null, () => SetMode(AllInOneMode.Window)));
         row.Children.Add(Item("", "Fullscreen", "Capture the whole display", false, null, () => Fullscreen?.Invoke(this, EventArgs.Empty)));
         row.Children.Add(Divider());
+        row.Children.Add(Item("\uE8CB", "Scrolling", "Capture a long page as it scrolls", Mode == AllInOneMode.Scroll, null, () => SetMode(AllInOneMode.Scroll)));
         row.Children.Add(Item("", "Text", "Copy the text in an area", Mode == AllInOneMode.Text, null, () => SetMode(AllInOneMode.Text)));
+        row.Children.Add(Item("\uEF3C", "Color", "Copy the color under the pointer", false, null, () => PickColor?.Invoke(this, EventArgs.Empty)));
         row.Children.Add(Item("", "Record", "Record the screen", Mode == AllInOneMode.Record, Red, () => SetMode(AllInOneMode.Record)));
         row.Children.Add(Divider());
         row.Children.Add(Item("", Timer == 0 ? "Timer" : $"{Timer}s", "Self-timer: click to change", Timer > 0, null, () =>
