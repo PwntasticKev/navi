@@ -30,6 +30,8 @@ public sealed class Dictation : IDisposable
     private long pressedAt;
     private bool locked;
     private int generation;
+    private Task? live;
+    private int liveAt;
 
     public Dictation(Inbox inbox, Func<IntPtr> clipboardOwner, Func<NaviSettings> settings, Action<bool> captureEscape)
     {
@@ -156,6 +158,7 @@ public sealed class Dictation : IDisposable
         pressedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         locked = false;
         audio.Clear();
+        liveAt = 0;
         AudioCapture.EnsureCom();
         mic = AudioCapture.TryStart(loopback: false);
         if (mic is null)
@@ -165,7 +168,7 @@ public sealed class Dictation : IDisposable
         }
         captureEscape(true);
         pill ??= new DictationPill();
-        pill.ShowListening(Forms.Cursor.Position);
+        pill.ShowListening(Forms.Cursor.Position, settings().ShowWordsWhileTalking);
         pump.Start();
         Prepare();
     }
@@ -185,7 +188,27 @@ public sealed class Dictation : IDisposable
         if (mic is null) return;
         var before = audio.Count;
         mic.Drain(audio);
+        FeedTestAudio(before);
         if (audio.Count > before) pill?.SetLevel(DictationText.Level(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(audio)[before..]));
+        LiveWords();
+    }
+
+    private void LiveWords()
+    {
+        if (!settings().ShowWordsWhileTalking || transcriber is not { } model || live is { IsCompleted: false }) return;
+        var frames = audio.Count / 2;
+        if (frames - liveAt < AudioCapture.SampleRate * 4 / 10) return;
+        liveAt = frames;
+        var window = Math.Min(audio.Count, AudioCapture.SampleRate * 2 * 10);
+        var chunk = DictationText.ToMono16k(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(audio)[^window..]);
+        if (DictationText.Loudest(chunk) < 0.25f) return;
+        var mine = generation;
+        live = Task.Run(() => model.Transcribe(chunk)).ContinueWith(task =>
+        {
+            if (mine != generation || !Listening || task.IsFaulted) return;
+            var words = DictationText.Clean(task.Result);
+            if (words.Length > 0) pill?.SetWords(words);
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     private void StopMic()
@@ -248,6 +271,19 @@ public sealed class Dictation : IDisposable
         await Type(text).ConfigureAwait(true);
     }
 
+    [System.Diagnostics.Conditional("NAVI_DEV")]
+    private void FeedTestAudio(int before)
+    {
+        if (TestAudio() is not { } wav) return;
+        audio.RemoveRange(before, audio.Count - before);
+        var due = (int)(System.Diagnostics.Stopwatch.GetElapsedTime(pressedAt).TotalSeconds * 16000);
+        var have = audio.Count / 6;
+        for (var i = have; i < Math.Min(due, wav.Length); i++)
+        {
+            for (var k = 0; k < 6; k++) audio.Add(wav[i]);
+        }
+    }
+
     private static float[]? TestAudio()
     {
 #if NAVI_DEV
@@ -277,9 +313,12 @@ public sealed class Dictation : IDisposable
 
 public sealed class DictationPill : Window
 {
-    private const int Bars = 18;
+    private const int Bars = 22;
+    private const int WordsLimit = 34;
     private readonly List<Border> bars = [];
     private readonly TextBlock label = new() { Foreground = NaviTheme.Dim, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly TextBlock words = new() { Foreground = Brushes.White, FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(12, 7, 12, 0), TextTrimming = TextTrimming.None };
+    private readonly Border body;
     private readonly Random wobble = new();
     private System.Drawing.Point near;
 
@@ -297,7 +336,7 @@ public sealed class DictationPill : Window
         Top = -10000;
         Title = "Navi Pill";
         FontFamily = NaviTheme.Font;
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Height = 34 };
         for (var i = 0; i < Bars; i++)
         {
             var bar = new Border { Width = 3, Height = 3, CornerRadius = new CornerRadius(1.5), Background = Brushes.White, Margin = new Thickness(1.5, 0, 1.5, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -305,17 +344,17 @@ public sealed class DictationPill : Window
             row.Children.Add(bar);
         }
         row.Children.Add(label);
-        Content = new Border
+        body = new Border
         {
-            Width = 160,
-            Height = 34,
+            Width = 240,
             Margin = new Thickness(12),
             CornerRadius = new CornerRadius(17),
             Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x11, 0x11, 0x14)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
             BorderThickness = new Thickness(1),
-            Child = row,
+            Child = new StackPanel { Children = { words, row } },
         };
+        Content = body;
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
@@ -323,12 +362,17 @@ public sealed class DictationPill : Window
             Native.HideFromCapture(handle);
         };
         ContentRendered += (_, _) => Place();
+        SizeChanged += (_, _) => Place();
     }
 
-    public void ShowListening(System.Drawing.Point at)
+    public void ShowListening(System.Drawing.Point at, bool showWords)
     {
         near = at;
         label.Text = "";
+        words.Text = "Listening…";
+        words.Foreground = NaviTheme.Dim;
+        words.Visibility = showWords ? Visibility.Visible : Visibility.Collapsed;
+        body.CornerRadius = new CornerRadius(showWords ? 14 : 17);
         foreach (var bar in bars)
         {
             bar.BeginAnimation(OpacityProperty, null);
@@ -340,6 +384,12 @@ public sealed class DictationPill : Window
     }
 
     public void ShowLocked() => label.Text = "Locked";
+
+    public void SetWords(string text)
+    {
+        words.Foreground = Brushes.White;
+        words.Text = text.Length > WordsLimit ? "…" + text[^WordsLimit..].TrimStart() : text;
+    }
 
     public void SetLevel(float level)
     {
@@ -362,6 +412,7 @@ public sealed class DictationPill : Window
 
     private void Place()
     {
+        if (!IsVisible) return;
         var handle = new WindowInteropHelper(this).Handle;
         var dpi = VisualTreeHelper.GetDpi(this);
         var width = (int)(ActualWidth * dpi.DpiScaleX);
