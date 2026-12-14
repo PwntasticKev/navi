@@ -37,6 +37,28 @@ NAVI_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter UIPathBench
 
 `PNGEncoder` (NaviCore) writes PNGs in parallel: the image is split into row bands, each band is filtered and deflated (zlib level 3) on its own core, and the bands are joined with sync flushes into one zlib stream. It keeps the color profile, the DPI, and the exact pixels, and drops the alpha channel when every pixel is opaque. Images with more than 8 bits per channel use ImageIO.
 
+### Idle cost
+
+Goal: Navi uses no measurable CPU while nothing is on screen. Two things broke it, and both lasted until quit:
+
+- A capture that ended while the window ring was still gliding left its 120 Hz timer running. Each such capture added one.
+- The dictation pill's glow kept drawing at the display's frame rate after the pill faded out, from the first dictation on.
+
+Rule: an animation stops with its window. A repeating `Timer` invalidates itself when its owner is gone, a `CADisplayLink` is invalidated when its window closes (it holds on to its view, and it stops firing once the window is hidden, so it cannot end itself), and a hidden panel with a `TimelineView` gives up its content view.
+
+Same steps on the same Mac (10 captures cancelled mid-glide, then one dictation), then `top`:
+
+| | Before | After |
+|---|---:|---:|
+| CPU after the captures | 3.0% | 0.0% |
+| CPU after the dictation | 24.8% | 0.0% |
+
+A copy that had run for five days had used 25 hours of CPU time. To check a running copy: `top -l 3 -s 3 -pid $(pgrep -x Navi) -stats cpu,idlew`, and `sample Navi 3` to see what is running.
+
+### Learning words
+
+`WordLearner.repeatedWords` reads the history off the main thread; only the dictionary lookups stay on it. Reading took 12 ms of the main thread for 114 short texts, and 3.7 s for 200 texts of 20,000 characters, 5 s after every change to the history.
+
 ### Screenshot flow
 
 The app logs each step under category `Timing`:
@@ -244,3 +266,34 @@ No scenario has a median under 0.1 ms, so none is below timer resolution.
 - **Search** (`SearchCache`): each item has a key, the bytes of its text and source app after `String.folding` with case, accents and width ignored (`acao` finds `ação`). A search folds the query the same way and looks for it with `memmem`.
   - A new item up to 16 KB gets its key when added; a bigger one in the background. After launch a background task builds the keys of the loaded items, 500 at a time.
   - Until the keys exist, a search builds missing ones up to 16 KB itself for at most `Inbox.searchBudget` (6 ms). Items still without a key are left out of that search and counted in `Inbox.deferredSearchItems`. Each installed batch changes `Inbox.searchKeysVersion`, so the list refreshes by itself as keys land.
+
+## Windows
+
+Every capture step logs to `%APPDATA%\Navi Dev\timing.log` (`Timing` in
+`windows/App`), counted from the key press in the keyboard hook. Medians of real
+presses on a Windows 11 PC (2160×3840 display at 150%), Debug build
+with `-p:Optimize=true`, December 2026. "Before" is the first Windows capture build
+(`3e2ae95`).
+
+| Step | Before | After | Faster |
+|---|---:|---:|---:|
+| `Win+Shift+S` to frozen picker on screen | 497 ms | 40–58 ms | 88–92% |
+| Picker redraw per mouse move | 311 ms | 2–4 ms | 99% |
+| Mouse up to clipboard (area) | about 800 ms | 10–25 ms | 97–99% |
+| Mouse up to corner card (area) | none | 11–30 ms | |
+| `PrtSc` to clipboard (full 4K display) | 835–1087 ms | 75–100 ms | 91% |
+| Screen grab (full 4K display) | 94 ms GDI | 8–19 ms desktop duplication | 80–90% |
+| PNG, full 4K screenshot | about 300 ms GDI+ | 44 ms synthetic, 80 ms real | 73–85% |
+| `Win+V` to history picker | 2.1 s | 80–110 ms (310 ms first) | 95% |
+
+How: the screen comes from DXGI desktop duplication (GPU copy, rotated displays
+turned upright), the picker draws a pre-dimmed copy with `BitBlt` and redraws only
+the strips that change, the magnifier draws from a 9×9 patch, `PngEncoder` (Navi.Core)
+deflates row bands on every core at zlib level 3 like the Mac `PNGEncoder`, the
+clipboard is written through Win32, and the corner card and history thumbnails are
+ready before they are needed. The old build also lost the keyboard hook after three
+quick `PrtSc` presses (a blocked UI thread makes Windows drop a low-level hook); the
+hook now has its own thread.
+
+`NAVI_BENCH=1` runs the PNG benchmark in the test project:
+`windows/tests/Navi.Core.Tests/bin/Release/net10.0/Navi.Core.Tests.exe -method "*Bench_4k"`.

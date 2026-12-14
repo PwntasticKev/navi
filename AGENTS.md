@@ -59,28 +59,42 @@ Desktop Icons). Not checked yet: the `⌥⇧⌘N` menu and a second display.
   size and scaled up, and the preview renders at 1600 px at most).
 
 **Talk to type and step 5 are built, not checked by Donovan yet:**
-- Vocabulary (`Vocabulary.swift`, `WordLearner.swift`, `VocabularyStore.swift`):
-  one list of names and terms Parakeet should know, like Hex's Vocabulary.
-  Each Parakeet pass is rescored with FluidAudio's `VocabularyBoostingSession`
-  (a second, CTC 110M model, about 100 MB, downloaded to
+- Vocabulary (`Vocabulary.swift`, `WordLearner.swift`, `VocabularyStore.swift`,
+  `VocabularyBooster.swift`, `VocabularyJudge.swift`, `SystemDictionary.swift`):
+  one list of names and terms Parakeet should know, like Hex's Vocabulary. FluidAudio's
+  CTC rescorer (a second, 110M model, about 100 MB, downloaded to
   `~/Library/Application Support/FluidAudio/Models` only once the list has a
-  word). An empty list changes nothing. Words come from two places: Settings,
-  Vocabulary (type a word, Return), and "Learn Words from Clipboard" (on by
-  default), which reads the text items in the history 5 s after it changes
-  and keeps words that show up in at least two items and that the macOS
-  dictionary does not know: names mid-sentence, inner capitals (PyTorch,
-  macOS), and acronyms of 4+ letters. Text that looks like code, links,
-  paths, and camelCase identifiers are skipped. Parakeet gets at most 64
+  word) proposes swaps; Navi's `VocabularyJudge` decides. The rule: a wrong swap
+  costs more than a missed one, because it types a word the user never said.
+  - A learned word never replaces real words. It only fixes a word the macOS
+    dictionary does not know ("superbase" to Supabase), or joins its own split
+    spelling ("gym desk" to Gymdesk, but not "find my" to FindMy: a term with inner
+    capitals never joins real words). The sound
+    scores cannot decide this: in the bench, wrong swaps of real words score up
+    to +3.3, right swaps of non-words down to -2.8.
+  - An added word may replace real words, but only when its score is at least 1.5 higher.
+  - No swap reaches across a comma or the end of a sentence.
+  - When the text has nothing close to a list word, the CTC model does not run.
+  Words come from two places: Settings, Vocabulary (type a word, Return), and
+  "Learn Words from Clipboard" (on by default), which reads the text items in
+  the history 5 s after it changes and keeps words in at least two items that
+  the dictionary does not know in lower case or with a capital (so not Miami or
+  Wednesday): names mid-sentence, inner capitals (PyTorch, macOS), and acronyms
+  of 4 to 6 letters. Never learned: words with digits (access keys, license
+  codes), longer words in capitals, one-letter typos of real words, code, links,
+  paths, and camelCase identifiers. When these rules change, raise
+  `WordLearner.rulesVersion`: the next launch checks the saved learned words
+  once and drops the ones that no longer pass. Parakeet gets at most 64
   terms (Hex's cap): added words first, then the most seen learned words.
   Up to 200 learned words are kept; a learned word that leaves the history
   stays. Removing a learned word means it is never learned again. The list
   is `vocabulary.json` beside `history.json`, so updates keep it and Clear
-  History does not touch it. The bench takes `--vocabulary a,b,c`.
-  Rescoring runs with FluidAudio's over-fire guards on (`ParakeetModel.boostConfig`:
-  spotter rescue off, short-term taper 5, floors 0.30/0.50). With the defaults,
-  common words turned into list words (bench word errors 8.0% to 22.1%); with
-  the guards, 8.3% with 10 terms and 7.9% with 64, and the `terms` group goes
-  from 67% to 83%.
+  History does not touch it. The bench takes `--vocabulary a,b,c` (added),
+  `--learned a,b,c`, and `--voices ",Daniel,Karen"`; its `confusable` cases
+  must score the same with a list as without one, and `jargon` should rise.
+- Apple's cleanup model may remove words and fix punctuation, but an answer with
+  any word that was not said (`TextCleaner.unsaidWords`) is thrown away and the
+  rules result is used.
 - Formatting (`Packages/NaviDictation/Sources/NaviDictation/Formatting/`):
   rules only, no model, ported from Hex's iOS `HEXShared/Formatting` (English).
   It runs on the whole dictation after the per-sentence cleanup, in this order:
@@ -159,7 +173,7 @@ Desktop Icons). Not checked yet: the `⌥⇧⌘N` menu and a second display.
   failed speech pass also shows a message. Audio over 15 s keeps a 2 to 6 word phrase repeated where
   FluidAudio's chunks meet only once (not after a comma or period, not one word, not numbers, not a
   phrase that is itself a repeat, not a run of three or more copies). The model cleanup is rejected when
-  more than 10% of its words were never said.
+  any of its words was never said.
   The first launch asks before it uses fn. When on and the Talk Key is fn,
   Navi borrows the fn key setting (`AppleFnUsageType` = 0, "Do Nothing", applied
   with `activateSettings -u`) while it runs and puts it back on quit, or when
@@ -200,9 +214,10 @@ video editor.
   to the previous keyboard. When the session is cold, the pad opens the app
   (`navi-ios://start`, responder-chain `openURL`); the user swipes back. The
   app reuses the Mac's speech and cleanup files (`TextCleanup`, `TextCleaner`,
-  `Sentences`, `SpeechEngine`, `ParakeetEngine`, and what they use: `Vocabulary`,
-  `WordLearner`, `SeamRepair`, `LiveText`, `DurationMilliseconds`) straight from
-  `Packages/NaviDictation`, so keep those free of AppKit. A new file those use
+  `Sentences`, `SpeechEngine`, `ParakeetEngine`, and what they use: `Vocabulary`, `VocabularyBooster`,
+  `VocabularyJudge`, `SystemDictionary`, `WordLearner`, `SeamRepair`, `LiveText`,
+  `DurationMilliseconds`) straight from
+  `Packages/NaviDictation`, so keep those free of AppKit (or behind `#if canImport(AppKit)`). A new file those use
   must be added to `iOS/project.yml` too, or the iPhone build breaks.
 - **One Swift package per feature** under `Packages/`. Features talk only
   through `NaviCore`. A feature package never imports another feature package.
@@ -245,6 +260,9 @@ video editor.
   between windows (`WindowHighlight`). A click (under 5 pt of movement) picks
   that window, the same as Space window mode; a drag selects an area, even
   inside a window. Capture Text and scrolling capture have no highlight.
+  System windows (owners Dock, WindowManager, Window Server) are never picked:
+  in Show Desktop the Dock covers the screen with a clear layer-0 window, and
+  picking it gave an empty shot (`ScreenGrabber.pickableWindow`).
 - In the `⇧⌘5` all-in-one bar, a dragged area stays on screen, like macOS,
   then press the bar's Capture (or Copy Text, Start Scrolling) button or
   Return. Picking Record hands the area to the record bar at once; in Record
@@ -672,10 +690,63 @@ A second native app with the same features, look, and behavior, under `windows/`
 feature map (Mac way and Windows way for every feature), the key map, steps W0 to W7,
 and decisions D1 to D10. All ten recommendations were approved on 2026-11-16.
 
-Status: **W0 in progress.** `Navi.Core` (history, settings, key map, menu model) is
-built and tested. The tray app (`windows/App`) runs on a GitHub Windows runner: the
-`Ctrl+Alt+Shift+N` menu, Settings, and its toggles work there. No Windows test machine
-is set up yet.
+Status: **W0 in progress; W1, W2, and W5 built; W3, W4, and W6 partly built.**
+`Navi.Core` (history, settings, key map, key plan, selection math, magnifier placement,
+history filter, PNG encoder, file names, markup geometry, scroll stitcher, backdrop
+layout, dictation text, menu model) is built and tested. All of the below was checked
+on a Windows 11 PC with 4K and portrait 150% displays:
+
+- **Capture (W2):** `Win+Shift+S` freezes every display and dims it. The window under
+  the cursor is spotlit with a purple ring and an app name and size pill that glides
+  between windows; a click takes that window with nothing on top of it (`WindowShot`,
+  `PrintWindow` with full content, frozen-screen fallback), a drag takes an area,
+  Space switches to window mode, Esc or right click cancels. The magnifier follows the
+  cursor (`MagnifierPlacement`). `PrtSc` takes the display under the mouse. Shots copy
+  to the clipboard (CF_DIB first, PNG added when encoded), save a `screenshot` item,
+  and show a corner card (`CornerCards`: Copy, Save, Pin, Annotate, Show in Explorer,
+  Close, Ctrl+C/S/P/E/W while hovered, drag out, right-click menu with Copy Text and
+  Background). Cards, pins, pickers, bars, the pill, and toasts are
+  `WDA_EXCLUDEFROMCAPTURE`, so they never show in a shot. Hide Desktop Icons hides the
+  real icons for the grab (D8). Pickers take focus back if another app grabs it in
+  their first 400 ms, and give it back to the previous window on Esc.
+- **All-in-one (`Ctrl+PrtSc`):** the Mac bar with Area, Window, Fullscreen, Scrolling,
+  Text, Color, Record, Timer, and Cancel (`AllInOneBar`).
+- **Extras and scrolling (W4, part):** pin to screen (`PinBoard`), Capture Text on
+  `Ctrl+Alt+Shift+T` with Windows OCR (D7, `TextRecognizer`), self-timer
+  (`Countdown`), Pick Color on `Ctrl+Alt+Shift+C`, toasts (`Toast`), scrolling capture
+  on `Ctrl+Alt+Shift+4` (`ScrollCapture`, `ScrollStitcher`), and the background tool
+  (`BackdropEditor`: the Mac gradients, padding, corners, shadow, aspect, auto
+  balance). Not built: QR codes, background pictures and presets.
+- **Markup (W3, part):** `MarkupEditor` has every Mac tool and letter, the eight
+  colors, three sizes, select, move, delete, restyle, undo and redo; Done updates the
+  history item and the card. Not built: resize handles, rotate, flip, resize, combine,
+  `.navi` files, and editing in place.
+- **History (W1):** `ClipboardWatcher` keeps text and images (skips Navi's own
+  `Navi.Own` copies and password manager items). `Win+V` opens `HistoryPicker` at the
+  mouse with the Maccy keys, scope chips, and a preview; Enter pastes into the window
+  that was in front.
+- **Talk to type (W5):** hold Right Alt (Right Ctrl in Settings) through the keyboard
+  hook; the mic is read with WASAPI (`AudioCapture`), Parakeet TDT 0.6B v3 int8 runs
+  on the CPU through sherpa-onnx (`SpeechModel`, `Transcriber`; the model downloads
+  once, 650 MB, to `%LOCALAPPDATA%\Navi\Models` on the first key press, and leaves
+  memory after 15 idle minutes), `DictationText` cleans the text, and `Dictation`
+  pastes it and puts the old clipboard back (`ClipboardSnapshot`). Tap to lock, Esc
+  cancels, silence is skipped. Not built: live words, sentence passes while talking,
+  model cleanup, vocabulary, the AltGr check, and Paste Last Dictation.
+- **Recording (W6, part):** `Ctrl+Alt+Shift+5` picks an area, shows the record bar
+  (Mic, Fullscreen, size, Record), and records H.264 MP4 at 30 fps with the cursor and
+  AAC sound (computer audio and the mic, mixed) through Media Foundation
+  (`ScreenRecorder`, `MediaWriter`). The tray icon turns into a stop button. No camera,
+  click and key overlays, GIF, or trim yet.
+
+Speed: the screen is read with DXGI desktop duplication (`DesktopDuplication`, GDI
+`BitBlt` fallback, closed after 10 idle minutes), the keyboard hook has its own
+thread, PNGs encode in parallel row bands, the area picker redraws only what changed,
+and everything after the grab runs off the UI thread. Each step logs to `timing.log`
+in the data folder (`Timing`). Numbers are in `docs/performance.md`.
+
+Not built yet: the rest of W3, W4, and W6 listed above, and changing shortcuts in
+Settings. The app targets `net10.0-windows10.0.22621.0` for the WinRT OCR API.
 
 - **Stack (D1):** C# on .NET 10 with WPF, UI written in code (no XAML), Win32 through
   `LibraryImport` for now. Windows 11 22H2 and later, x64 and ARM64 (D9).
@@ -697,7 +768,15 @@ is set up yet.
   area (Space for window), `PrtSc` fullscreen, `Ctrl+PrtSc` all-in-one, `Win+V`
   history. Mac-style: `Ctrl+Shift+3/4/5`. Both: `Ctrl+Alt+Shift+4/T/5` for scrolling,
   text, record, and `Ctrl+Alt+Shift+N` for the menu at the mouse. The table is
-  `KeyMap` in `Navi.Core`.
+  `KeyMap` in `Navi.Core`. `HotKeyPlan` picks the keys to take: only built actions,
+  and the system screenshot keys (`PrtSc`, `Ctrl+PrtSc`, `Win+Shift+S`) only while
+  "Use PrtSc and Win+Shift+S" is on. Those go through a low-level keyboard hook
+  (`KeyboardHook`), because Explorer owns `Win+Shift+S` and `RegisterHotKey` fails
+  for it; the hook swallows the key before Explorer and Snipping Tool see it. Windows
+  removes the hook when Navi quits or crashes, so the keys go back with no watchdog
+  and no registry change. Any shortcut with Win (such as `Win+V`) also goes through the
+  hook, since Explorer owns those. Other keys use `RegisterHotKey` (`HotKeys`). The hook
+  runs on its own thread, so a busy UI thread can never make Windows drop it.
 - **Talk to type (D2):** hold Right Alt (Right Ctrl on AltGr layouts), with a menu
   mask key so the Alt menu never opens. Cleanup uses rules, plus an optional
   download of a small local model (D5).
