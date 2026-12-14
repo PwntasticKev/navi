@@ -59,28 +59,42 @@ Desktop Icons). Not checked yet: the `⌥⇧⌘N` menu and a second display.
   size and scaled up, and the preview renders at 1600 px at most).
 
 **Talk to type and step 5 are built, not checked by Donovan yet:**
-- Vocabulary (`Vocabulary.swift`, `WordLearner.swift`, `VocabularyStore.swift`):
-  one list of names and terms Parakeet should know, like Hex's Vocabulary.
-  Each Parakeet pass is rescored with FluidAudio's `VocabularyBoostingSession`
-  (a second, CTC 110M model, about 100 MB, downloaded to
+- Vocabulary (`Vocabulary.swift`, `WordLearner.swift`, `VocabularyStore.swift`,
+  `VocabularyBooster.swift`, `VocabularyJudge.swift`, `SystemDictionary.swift`):
+  one list of names and terms Parakeet should know, like Hex's Vocabulary. FluidAudio's
+  CTC rescorer (a second, 110M model, about 100 MB, downloaded to
   `~/Library/Application Support/FluidAudio/Models` only once the list has a
-  word). An empty list changes nothing. Words come from two places: Settings,
-  Vocabulary (type a word, Return), and "Learn Words from Clipboard" (on by
-  default), which reads the text items in the history 5 s after it changes
-  and keeps words that show up in at least two items and that the macOS
-  dictionary does not know: names mid-sentence, inner capitals (PyTorch,
-  macOS), and acronyms of 4+ letters. Text that looks like code, links,
-  paths, and camelCase identifiers are skipped. Parakeet gets at most 64
+  word) proposes swaps; Navi's `VocabularyJudge` decides. The rule: a wrong swap
+  costs more than a missed one, because it types a word the user never said.
+  - A learned word never replaces real words. It only fixes a word the macOS
+    dictionary does not know ("superbase" to Supabase), or joins its own split
+    spelling ("gym desk" to Gymdesk, but not "find my" to FindMy: a term with inner
+    capitals never joins real words). The sound
+    scores cannot decide this: in the bench, wrong swaps of real words score up
+    to +3.3, right swaps of non-words down to -2.8.
+  - An added word may replace real words, but only when its score is at least 1.5 higher.
+  - No swap reaches across a comma or the end of a sentence.
+  - When the text has nothing close to a list word, the CTC model does not run.
+  Words come from two places: Settings, Vocabulary (type a word, Return), and
+  "Learn Words from Clipboard" (on by default), which reads the text items in
+  the history 5 s after it changes and keeps words in at least two items that
+  the dictionary does not know in lower case or with a capital (so not Miami or
+  Wednesday): names mid-sentence, inner capitals (PyTorch, macOS), and acronyms
+  of 4 to 6 letters. Never learned: words with digits (access keys, license
+  codes), longer words in capitals, one-letter typos of real words, code, links,
+  paths, and camelCase identifiers. When these rules change, raise
+  `WordLearner.rulesVersion`: the next launch checks the saved learned words
+  once and drops the ones that no longer pass. Parakeet gets at most 64
   terms (Hex's cap): added words first, then the most seen learned words.
   Up to 200 learned words are kept; a learned word that leaves the history
   stays. Removing a learned word means it is never learned again. The list
   is `vocabulary.json` beside `history.json`, so updates keep it and Clear
-  History does not touch it. The bench takes `--vocabulary a,b,c`.
-  Rescoring runs with FluidAudio's over-fire guards on (`ParakeetModel.boostConfig`:
-  spotter rescue off, short-term taper 5, floors 0.30/0.50). With the defaults,
-  common words turned into list words (bench word errors 8.0% to 22.1%); with
-  the guards, 8.3% with 10 terms and 7.9% with 64, and the `terms` group goes
-  from 67% to 83%.
+  History does not touch it. The bench takes `--vocabulary a,b,c` (added),
+  `--learned a,b,c`, and `--voices ",Daniel,Karen"`; its `confusable` cases
+  must score the same with a list as without one, and `jargon` should rise.
+- Apple's cleanup model may remove words and fix punctuation, but an answer with
+  any word that was not said (`TextCleaner.unsaidWords`) is thrown away and the
+  rules result is used.
 - `Packages/NaviDictation`: hold fn to talk, double-tap fn to lock ("Tap fn
   to Start and Stop" in Settings, off by default: one tap locks, the next press
   types), a 240 pt pill with an audio-reactive dot glow and live text (the
@@ -151,7 +165,7 @@ Desktop Icons). Not checked yet: the `⌥⇧⌘N` menu and a second display.
   failed speech pass also shows a message. Audio over 15 s keeps a 2 to 6 word phrase repeated where
   FluidAudio's chunks meet only once (not after a comma or period, not one word, not numbers, not a
   phrase that is itself a repeat, not a run of three or more copies). The model cleanup is rejected when
-  more than 10% of its words were never said.
+  any of its words was never said.
   The first launch asks before it uses fn. When on and the Talk Key is fn,
   Navi borrows the fn key setting (`AppleFnUsageType` = 0, "Do Nothing", applied
   with `activateSettings -u`) while it runs and puts it back on quit, or when
@@ -192,9 +206,10 @@ video editor.
   to the previous keyboard. When the session is cold, the pad opens the app
   (`navi-ios://start`, responder-chain `openURL`); the user swipes back. The
   app reuses the Mac's speech and cleanup files (`TextCleanup`, `TextCleaner`,
-  `Sentences`, `SpeechEngine`, `ParakeetEngine`, and what they use: `Vocabulary`,
-  `WordLearner`, `SeamRepair`, `LiveText`, `DurationMilliseconds`) straight from
-  `Packages/NaviDictation`, so keep those free of AppKit. A new file those use
+  `Sentences`, `SpeechEngine`, `ParakeetEngine`, and what they use: `Vocabulary`, `VocabularyBooster`,
+  `VocabularyJudge`, `SystemDictionary`, `WordLearner`, `SeamRepair`, `LiveText`,
+  `DurationMilliseconds`) straight from
+  `Packages/NaviDictation`, so keep those free of AppKit (or behind `#if canImport(AppKit)`). A new file those use
   must be added to `iOS/project.yml` too, or the iPhone build breaks.
 - **One Swift package per feature** under `Packages/`. Features talk only
   through `NaviCore`. A feature package never imports another feature package.
@@ -258,8 +273,18 @@ video editor.
   and cancel. Both bars are built from `NaviCore`'s `BarStyle` (`BarItem`,
   `BarActionButton`, `BarCancelButton`, `barChrome()`, `BarHostingView`) and
   `HoverTip`.
-- Other hotkeys: `⌥⇧⌘4` scrolling capture, `⌥⇧⌘T` capture text, `⌥⇧⌘5` record
+- Other hotkeys: `⌥⇧⌘4` scrolling capture, `⌥⇧⌘T` capture text, `⌥⇧⌘C` pick color (changeable), `⌥⇧⌘5` record
   (press again to stop), `⌥⇧V` paste last dictation.
+- Pick Color (its own shortcut, `⌥⇧⌘C` by default, changed in Settings > Capture; the
+  menu; or Color in the `⇧⌘5` bar) is ready to pick at once: the selection overlay
+  with no dim and only the magnifier. A click (or Return) copies the pixel under the
+  cursor as "Copy As" in Settings (`CaptureSettings.colorFormat`, default `#RRGGBB`;
+  also plain hex, RGB, HSL, OKLCH; `Extras/ColorFormat.swift`), adds it to the history,
+  plays the pick sound, and shows a "Copied" toast with a swatch. Sounds (`Extras/PickSound.swift`)
+  are made in code, no audio files: Slurp (default), Sip, Gulp, Drip, or Off; picking one in
+  Settings plays it. "Keep Picking" (off by default) leaves the tool up after each click
+  until Esc. Arrows move the cursor one pixel (Shift: 10). The pixel comes from the frozen
+  screen, so hover effects stay put. The toast sits above the overlay.
 - Shots leave out Navi's overlays, cards, pins, and pills (window layer above 0)
   but keep Navi's normal windows, such as the markup editor.
 - The selection overlay is a non-activating panel: it takes Esc, Space, and the
@@ -410,14 +435,19 @@ video editor.
   image in that list opens the markup editor (saved marks stay editable); Done
   updates the history item and its open card. `NaviClipboard` reaches capture
   only through `ClipboardFeature.onAnnotate`, wired in the app.
-- The Navi menu holds actions only. Every on/off setting, the History
-  shortcut, Clear History, and the permissions live in the Settings panel
-  (`Settings…`, `⌘,` in the menu; `App/Sources/SettingsPanel.swift` and
-  `SettingsView.swift`). It pops up where the Navi menu was (under the menu
-  bar icon, or at the mouse after `⌥⇧⌘N`) and looks like that menu: section
-  titles, separators, a rounded hover highlight, and its own accent-colored
-  switches (AppKit switches draw grey because Navi is never the active app).
-  A click anywhere on a row flips it. Esc, ⌘W, or a click away closes it.
+- The Navi menu holds actions only: All-in-One, a Capture submenu (Area,
+  Window, Fullscreen, Scrolling, Text, Self-Timer), Record Screen, Paste Last
+  Dictation (while talk to type is on), Open History, Close All Cards (only
+  while a card is open), the pin items (only while a pin is open), Settings,
+  and Quit. Every on/off setting lives in the Settings window (`Settings…`,
+  `⌘,` in the menu; `App/Sources/SettingsWindow.swift` and `SettingsView.swift`).
+  It is a normal macOS window with a sidebar like System Settings: Capture
+  (screenshot keys, after a shot, save folder, hide desktop icons), Talk to
+  Type (the talk key; its options show only while talk to type is on),
+  Vocabulary, History (shortcut, clear), Permissions (an orange dot in the
+  sidebar while one is off), and About (version, Check Now for updates).
+  Opening it activates Navi; Navi stays a menu bar app with no Dock icon.
+  ⌘W or the close button closes it, and it reopens where it was.
 - `⌥⇧⌘N` opens the Navi menu at the mouse. The menu shows `⇧⌘3`, `⇧⌘4`, and `⇧⌘5` beside
   their items only while Navi owns those keys. The same menu shows from the
   menu bar icon. It is an AppKit `NSStatusItem` menu, built in `NaviMenu`.
@@ -460,7 +490,7 @@ Xnapper's backgrounds, and macshot's auto-redact.
 | `project.yml` | XcodeGen spec. The `.xcodeproj` is generated and gitignored |
 | `App/Sources/NaviApp.swift` | Global hot keys, app wiring |
 | `App/Sources/NaviMenu.swift` | Menu bar icon and the Navi menu (`⌥⇧⌘N` opens it at the mouse) |
-| `App/Sources/SettingsPanel.swift`, `SettingsView.swift` | Settings panel: toggles, History shortcut, permissions |
+| `App/Sources/SettingsWindow.swift`, `SettingsView.swift`, `VocabularySettingsView.swift` | Settings window: sidebar pages for capture, talk to type, vocabulary, history, permissions, about |
 | `Packages/NaviCore` | `Inbox` (shared history store), `CaptureItem`, `HotKey` (Carbon global hotkeys), shared overlay pieces (`SelectionGeometry`, `SelectionFrame`, `BarStyle`, `HoverTip`, `BackgroundCursor`) |
 | `Packages/NaviClipboard` | Pasteboard watcher, Maccy-style panel, paste |
 | `Packages/NaviRecording` | Screen recording engine, record bar, camera bubble, overlays, GIF, trim |

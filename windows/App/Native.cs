@@ -35,6 +35,18 @@ internal static partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool DestroyIcon(IntPtr icon);
 
+    private const int DwmUseImmersiveDarkMode = 20;
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
+
+    public static void UseDarkTitleBar(IntPtr hWnd)
+    {
+        var on = 1;
+        var result = DwmSetWindowAttribute(hWnd, DwmUseImmersiveDarkMode, ref on, sizeof(int));
+        if (result != 0) ErrorLog.Write($"DwmSetWindowAttribute failed with {result}");
+    }
+
     public static void MoveWindow(IntPtr hWnd, int x, int y)
     {
         if (!SetWindowPos(hWnd, IntPtr.Zero, x, y, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate))

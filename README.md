@@ -113,7 +113,7 @@ Inspired by Wispr Flow. The speech engine comes from [Hex](https://github.com/an
 A Windows 11 preview is being built. It has only the menu and settings so far. Get it
 under "Windows preview" on the [Releases page](https://github.com/donovanhiland/navi/releases).
 
-Navi updates itself. It checks once a day, or use **Check for Updates…** in the Navi menu.
+Navi updates itself. It checks once a day, or use **Check Now** under About in Navi Settings.
 
 ### First launch
 

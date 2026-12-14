@@ -4,6 +4,7 @@ public enum MenuCommand
 {
     Separator,
     AllInOne,
+    Capture,
     CaptureArea,
     CaptureWindow,
     CaptureFullscreen,
@@ -29,7 +30,7 @@ public sealed record MenuEntry(MenuCommand Command, string Title = "", string? S
     public bool IsSeparator => Command == MenuCommand.Separator;
 }
 
-public sealed record MenuState(ShortcutStyle Style, bool IsRecording, bool HasPins);
+public sealed record MenuState(ShortcutStyle Style, bool IsRecording, bool HasPins, bool HasCards = false);
 
 public static class NaviMenuModel
 {
@@ -42,24 +43,28 @@ public static class NaviMenuModel
         var entries = new List<MenuEntry>
         {
             new(MenuCommand.AllInOne, "All-in-One", Key(NaviAction.AllInOne)),
-            new(MenuCommand.CaptureArea, "Capture Area", Key(NaviAction.CaptureArea)),
-            new(MenuCommand.CaptureWindow, "Capture Window"),
-            new(MenuCommand.CaptureFullscreen, "Capture Fullscreen", Key(NaviAction.CaptureFullscreen)),
-            new(MenuCommand.ScrollingCapture, "Scrolling Capture", Key(NaviAction.ScrollingCapture)),
-            new(MenuCommand.CaptureText, "Capture Text", Key(NaviAction.CaptureText)),
-            new(MenuCommand.SelfTimer, "Self-Timer", Submenu:
+            new(MenuCommand.Capture, "Capture", Submenu:
             [
-                new(MenuCommand.Timer3, "3 Seconds"),
-                new(MenuCommand.Timer5, "5 Seconds"),
-                new(MenuCommand.Timer10, "10 Seconds"),
+                new(MenuCommand.CaptureArea, "Area", Key(NaviAction.CaptureArea)),
+                new(MenuCommand.CaptureWindow, "Window"),
+                new(MenuCommand.CaptureFullscreen, "Fullscreen", Key(NaviAction.CaptureFullscreen)),
+                new(MenuCommand.ScrollingCapture, "Scrolling", Key(NaviAction.ScrollingCapture)),
+                new(MenuCommand.CaptureText, "Text", Key(NaviAction.CaptureText)),
+                Separator,
+                new(MenuCommand.SelfTimer, "Self-Timer", Submenu:
+                [
+                    new(MenuCommand.Timer3, "3 Seconds"),
+                    new(MenuCommand.Timer5, "5 Seconds"),
+                    new(MenuCommand.Timer10, "10 Seconds"),
+                ]),
             ]),
-            Separator,
             state.IsRecording
                 ? new(MenuCommand.StopRecording, "Stop Recording", Key(NaviAction.Record))
                 : new(MenuCommand.RecordScreen, "Record Screen…", Key(NaviAction.Record)),
             Separator,
-            new(MenuCommand.CloseAllCards, "Close All Cards"),
+            new(MenuCommand.OpenHistory, "Open History", Key(NaviAction.OpenHistory)),
         };
+        if (state.HasCards) entries.Add(new(MenuCommand.CloseAllCards, "Close All Cards"));
         if (state.HasPins)
         {
             entries.Add(new(MenuCommand.UnlockPinnedShots, "Unlock Pinned Shots"));
@@ -68,10 +73,7 @@ public static class NaviMenuModel
         entries.AddRange(
         [
             Separator,
-            new(MenuCommand.OpenHistory, "Open History", Key(NaviAction.OpenHistory)),
-            Separator,
             new(MenuCommand.Settings, "Settings…", "Ctrl+,"),
-            new(MenuCommand.CheckForUpdates, "Check for Updates…"),
             new(MenuCommand.Quit, "Quit Navi"),
         ]);
         return entries;

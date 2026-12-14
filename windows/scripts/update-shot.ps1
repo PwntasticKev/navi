@@ -27,12 +27,23 @@ foreach ($k in 0x11, 0x12, 0x10, 0x4E) { [NaviKeys]::keybd_event($k, 0, 0, [UInt
 foreach ($k in 0x4E, 0x10, 0x12, 0x11) { [NaviKeys]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
 Start-Sleep -Seconds 2
 Shot 'installed-menu'
-$condition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), "Check for Updates$([char]0x2026)"
-$row = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-if (-not $row) { throw 'The menu did not open' }
-$rect = $row.Current.BoundingRectangle
-[NaviKeys]::SetCursorPos([int]($rect.X + 20), [int]($rect.Y + $rect.Height / 2)) | Out-Null
-Start-Sleep -Milliseconds 300
-[NaviKeys]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [NaviKeys]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+function ClickName([string]$name) {
+    $condition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name
+    $row = $null
+    for ($i = 0; $i -lt 20 -and -not $row; $i++) {
+        $row = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+        if (-not $row) { Start-Sleep -Milliseconds 250 }
+    }
+    if (-not $row) { throw "Could not find $name" }
+    $rect = $row.Current.BoundingRectangle
+    [NaviKeys]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2)) | Out-Null
+    Start-Sleep -Milliseconds 300
+    [NaviKeys]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [NaviKeys]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+}
+ClickName "Settings$([char]0x2026)"
+Start-Sleep -Seconds 1
+ClickName 'About'
+Start-Sleep -Milliseconds 500
+ClickName 'Check Now'
 Start-Sleep -Seconds 8
 Shot 'check-for-updates'

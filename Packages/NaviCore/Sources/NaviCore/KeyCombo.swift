@@ -11,6 +11,7 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
     }
 
     public static let defaultHistory = KeyCombo(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey | shiftKey))
+    public static let defaultPickColor = KeyCombo(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(cmdKey | shiftKey | optionKey))
 
     public static func from(keyCode: UInt16, cocoaFlags: NSEvent.ModifierFlags) -> KeyCombo {
         var carbon: UInt32 = 0
@@ -96,29 +97,43 @@ public enum KeyComboError: Error, Equatable {
     case inUse(String)
 }
 
-public struct HistoryShortcutStore {
-    static let key = "history.shortcut"
+public struct ShortcutStore {
+    public static let historyKey = "history.shortcut"
+    public static let pickColorKey = "capture.pickColorShortcut"
 
+    public let key: String
+    public let fallback: KeyCombo
     private let defaults: UserDefaults
 
-    public init(defaults: UserDefaults) {
+    public init(defaults: UserDefaults, key: String, fallback: KeyCombo) {
         self.defaults = defaults
+        self.key = key
+        self.fallback = fallback
+    }
+
+    public static func history(defaults: UserDefaults) -> ShortcutStore {
+        ShortcutStore(defaults: defaults, key: historyKey, fallback: .defaultHistory)
+    }
+
+    public static func pickColor(defaults: UserDefaults) -> ShortcutStore {
+        ShortcutStore(defaults: defaults, key: pickColorKey, fallback: .defaultPickColor)
     }
 
     public func load() -> KeyCombo {
-        guard let data = defaults.data(forKey: Self.key),
+        guard let data = defaults.data(forKey: key),
               let combo = try? JSONDecoder().decode(KeyCombo.self, from: data) else {
-            return .defaultHistory
+            return fallback
         }
         return combo
     }
 
-    public func save(_ combo: KeyCombo) {
+    public func store(_ combo: KeyCombo) {
+        guard combo != fallback else { return reset() }
         guard let data = try? JSONEncoder().encode(combo) else { return }
-        defaults.set(data, forKey: Self.key)
+        defaults.set(data, forKey: key)
     }
 
     public func reset() {
-        defaults.removeObject(forKey: Self.key)
+        defaults.removeObject(forKey: key)
     }
 }

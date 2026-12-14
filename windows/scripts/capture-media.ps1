@@ -98,7 +98,7 @@ try {
     ClickRow "Settings$([char]0x2026)"
     Find 'Talk to Type' | Out-Null
     Shot 'settings'
-    ClickRow 'Edit Screenshots Before Copying'
+    ClickRow 'Mark Up Before Copying'
     Start-Sleep -Milliseconds 600
     ClickRow 'Shortcut Style'
     Start-Sleep -Milliseconds 600
@@ -107,7 +107,7 @@ try {
     [NaviInput]::Chord([byte[]](0x1B))
     Start-Sleep -Seconds 1
     [NaviInput]::Chord([byte[]](0x11, 0x12, 0x10, 0x4E))
-    Find 'Ctrl+Shift+4' | Out-Null
+    Find 'Ctrl+Shift+5' | Out-Null
     Shot 'menu-mac-style'
     [NaviInput]::Chord([byte[]](0x1B))
     Start-Sleep -Seconds 1

@@ -96,20 +96,24 @@ enum NaviPasteboardBridge {
 enum Toast {
     private static var panel: NSPanel?
 
-    static func show(_ message: String, on screen: NSScreen? = NSScreen.underMouse) {
+    static let swatchSize: CGFloat = 14
+    static let swatchGap: CGFloat = 8
+
+    static func show(_ message: String, swatch: CGColor? = nil, on screen: NSScreen? = NSScreen.underMouse) {
         panel?.orderOut(nil)
         let label = NSTextField(labelWithString: message)
         label.font = .systemFont(ofSize: 13, weight: .medium)
         label.textColor = .white
         label.alignment = .center
         label.lineBreakMode = .byTruncatingTail
-        let size = CGSize(width: min(label.intrinsicContentSize.width + 32, 520), height: 34)
+        let swatchSpan = swatch == nil ? 0 : swatchSize + swatchGap
+        let size = CGSize(width: min(ceil(label.intrinsicContentSize.width) + 4 + 32 + swatchSpan, 520), height: 34)
         let visible = (screen ?? NSScreen.main)?.visibleFrame ?? .zero
         let panel = NSPanel(
             contentRect: CGRect(x: visible.midX - size.width / 2, y: visible.minY + 60, width: size.width, height: size.height),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
         )
-        panel.level = .statusBar
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.ignoresMouseEvents = true
@@ -119,8 +123,17 @@ enum Toast {
         background.state = .active
         background.wantsLayer = true
         background.layer?.cornerRadius = size.height / 2
-        label.frame = CGRect(x: 16, y: (size.height - 18) / 2, width: size.width - 32, height: 18)
+        label.frame = CGRect(x: 16 + swatchSpan, y: (size.height - 18) / 2, width: size.width - 32 - swatchSpan, height: 18)
         background.addSubview(label)
+        if let swatch {
+            let chip = NSView(frame: CGRect(x: 16, y: (size.height - swatchSize) / 2, width: swatchSize, height: swatchSize))
+            chip.wantsLayer = true
+            chip.layer?.backgroundColor = swatch
+            chip.layer?.cornerRadius = 4
+            chip.layer?.borderWidth = 1
+            chip.layer?.borderColor = CGColor(gray: 1, alpha: 0.5)
+            background.addSubview(chip)
+        }
         panel.contentView = background
         panel.orderFrontRegardless()
         self.panel = panel

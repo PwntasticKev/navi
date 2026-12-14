@@ -124,12 +124,14 @@ struct Shake: ViewModifier {
 
 private struct RecorderView: View {
     let state: RecorderState
+    let title: String
+    let defaultCombo: KeyCombo
     let onReset: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
         VStack(spacing: 14) {
-            Label("History shortcut", systemImage: "keyboard")
+            Label(title, systemImage: "keyboard")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,7 +140,7 @@ private struct RecorderView: View {
             HStack {
                 Button("Reset to Default", action: onReset)
                     .buttonStyle(.link)
-                    .disabled(state.current == .defaultHistory || state.accepted != nil)
+                    .disabled(state.current == defaultCombo || state.accepted != nil)
                 Spacer()
                 Button(action: onCancel) {
                     HStack(spacing: 6) {
@@ -208,6 +210,8 @@ final class RecorderPanel: NSPanel {
 
 @MainActor
 final class HistoryShortcutRecorder: NSObject, NSWindowDelegate {
+    private let title: String
+    private let defaultCombo: KeyCombo
     private let apply: (KeyCombo) -> HistoryShortcutChange
     private let onClose: () -> Void
     private let state = RecorderState()
@@ -215,7 +219,12 @@ final class HistoryShortcutRecorder: NSObject, NSWindowDelegate {
     private var monitor: Any?
     private var closing = false
 
-    init(apply: @escaping (KeyCombo) -> HistoryShortcutChange, onClose: @escaping () -> Void) {
+    init(
+        title: String, defaultCombo: KeyCombo,
+        apply: @escaping (KeyCombo) -> HistoryShortcutChange, onClose: @escaping () -> Void
+    ) {
+        self.title = title
+        self.defaultCombo = defaultCombo
         self.apply = apply
         self.onClose = onClose
     }
@@ -232,7 +241,12 @@ final class HistoryShortcutRecorder: NSObject, NSWindowDelegate {
         closing = false
         let hosting = NSHostingView(rootView: RecorderView(
             state: state,
-            onReset: { [weak self] in self?.attempt(.defaultHistory) },
+            title: title,
+            defaultCombo: defaultCombo,
+            onReset: { [weak self] in
+                guard let self else { return }
+                attempt(defaultCombo)
+            },
             onCancel: { [weak self] in self?.finish() }
         ))
         let panel = RecorderPanel.make(hosting: hosting)

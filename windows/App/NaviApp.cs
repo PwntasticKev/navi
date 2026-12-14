@@ -6,7 +6,7 @@ namespace Navi.App;
 
 public sealed class NaviApp : IDisposable
 {
-    private static readonly HashSet<MenuCommand> Built = [MenuCommand.Settings, MenuCommand.CheckForUpdates, MenuCommand.Quit];
+    private static readonly HashSet<MenuCommand> Built = [MenuCommand.Settings, MenuCommand.Quit];
 
     private readonly Application application;
     private readonly SettingsStore settings;
@@ -15,6 +15,7 @@ public sealed class NaviApp : IDisposable
     private TrayIcon? tray;
     private HotKeys? hotKeys;
     private NaviPopup? open;
+    private SettingsWindow? settingsWindow;
 
     public NaviApp(Application application)
     {
@@ -42,6 +43,7 @@ public sealed class NaviApp : IDisposable
         settings.Changed -= OnSettingsChanged;
         updater.Dispose();
         open?.Close();
+        settingsWindow?.Close();
         hotKeys?.Dispose();
         tray?.Dispose();
     }
@@ -78,11 +80,20 @@ public sealed class NaviApp : IDisposable
     private void ShowMenu(System.Drawing.Point at)
     {
         var state = new MenuState(settings.Current.ShortcutStyle, IsRecording: false, HasPins: false);
-        var menu = new MenuPanel(NaviMenuModel.Build(state), Built.Contains, command => Run(command, at));
+        var menu = new MenuPanel(NaviMenuModel.Build(state), Built.Contains, Run);
         Present(menu, at);
     }
 
-    private void ShowSettings(System.Drawing.Point at) => Present(new SettingsPanel(settings, inbox), at);
+    private void ShowSettings(SettingsPage? page = null)
+    {
+        if (settingsWindow is null)
+        {
+            var window = new SettingsWindow(settings, inbox, updater.CheckNow);
+            window.Closed += (_, _) => { if (settingsWindow == window) settingsWindow = null; };
+            settingsWindow = window;
+        }
+        settingsWindow.Open(page);
+    }
 
     private void Present(NaviPopup popup, System.Drawing.Point at)
     {
@@ -92,15 +103,12 @@ public sealed class NaviApp : IDisposable
         popup.ShowAt(at, PopupAnchor.AboveLeft);
     }
 
-    private void Run(MenuCommand command, System.Drawing.Point at)
+    private void Run(MenuCommand command)
     {
         switch (command)
         {
             case MenuCommand.Settings:
-                application.Dispatcher.BeginInvoke(() => ShowSettings(at));
-                break;
-            case MenuCommand.CheckForUpdates:
-                updater.CheckNow();
+                application.Dispatcher.BeginInvoke(() => ShowSettings());
                 break;
             case MenuCommand.Quit:
                 application.Shutdown();

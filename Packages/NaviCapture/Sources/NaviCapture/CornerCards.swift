@@ -163,6 +163,8 @@ final class CardStack {
         layout(animated: true)
     }
 
+    var hasCards: Bool { !entries.isEmpty }
+
     func closeAll() {
         for entry in entries.reversed() { close(entry.card) }
     }
