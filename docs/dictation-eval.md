@@ -273,6 +273,15 @@ at invocation. Never persist, print or pass keys as arguments.
    Validate output. Mark failures unscored and return nonzero for partial runs.
    Never write reports inside rolling bundles.
 
+## Agent review
+
+The `review-dictations` skill is the light path until the auditor exists. A maintainer's own coding
+agent reads their `trace.json` files through a digest, not the audio, and suggests fixes. It reads
+bundles from any platform. The agent's model provider sees the dictated text, so each person runs it
+for themselves, on their own dictations. The auditor's rule against unattended upload stays. Reports go
+in `DictationEval/Reports/` beside the auditor's, and nothing dictated leaves that folder for this
+repository.
+
 ## Golden audio and scorecard
 
 Promotion requires a person to listen, correct both references, confirm
