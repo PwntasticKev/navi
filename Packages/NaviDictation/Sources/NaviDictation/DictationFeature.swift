@@ -31,6 +31,7 @@ public final class DictationFeature {
     private var jobs: [UUID: Task<Void, Never>] = [:]
     private var lastJob: Task<Void, Never>?
     private var isProcessing: Bool { !jobs.isEmpty }
+    private var pastingLast = 0
     private var isStarted = false
     private var levelTimer: Timer?
     private var learnTask: Task<Void, Never>?
@@ -296,6 +297,16 @@ public final class DictationFeature {
         )
     }
 
+    public var isBusy: Bool { session != nil || isProcessing || pastingLast > 0 || TextInserter.isBusy }
+
+    public var isSavingTrace: Bool { traceStore?.isSaving == true || traceUI.clearing }
+
+    public var showsPasteCard: Bool { pasteFailed.isVisible }
+
+    public static var isLoadingModel: Bool { SpeechEngines.isLoadingModel }
+
+    public static var isAskingPermission: Bool { DictationPermissions.isAsking }
+
     public var hasChosen: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) != nil }
 
     public init(inbox: Inbox) {
@@ -409,7 +420,11 @@ public final class DictationFeature {
             onProblem?("No dictation yet.")
             return
         }
-        Task { await paste(text) }
+        pastingLast += 1
+        Task {
+            await paste(text)
+            pastingLast -= 1
+        }
     }
 
     @discardableResult
