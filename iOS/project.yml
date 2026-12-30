@@ -30,6 +30,8 @@ targets:
       - path: Shared
       - path: ../Packages/NaviDictation/Sources/NaviDictation/TextCleanup.swift
         group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/DictationTrace.swift
+        group: Dictation
       - path: ../Packages/NaviDictation/Sources/NaviDictation/TextCleaner.swift
         group: Dictation
       - path: ../Packages/NaviDictation/Sources/NaviDictation/Sentences.swift
@@ -50,9 +52,31 @@ targets:
         group: Dictation
       - path: ../Packages/NaviDictation/Sources/NaviDictation/SeamRepair.swift
         group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/SampleReel.swift
+        group: Dictation
       - path: ../Packages/NaviDictation/Sources/NaviDictation/LiveText.swift
         group: Dictation
       - path: ../Packages/NaviDictation/Sources/NaviDictation/DurationMilliseconds.swift
+        group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/Formatting/DictationFormatter.swift
+        group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/Formatting/FollowingList.swift
+        group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/Formatting/SentencePolish.swift
+        group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/Formatting/Series.swift
+        group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/Formatting/SpokenDomains.swift
+        group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/Formatting/SpokenLists.swift
+        group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/Formatting/SpokenNumbers.swift
+        group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/Formatting/SpokenPunctuation.swift
+        group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/Formatting/SpokenPunctuationTable.swift
+        group: Dictation
+      - path: ../Packages/NaviDictation/Sources/NaviDictation/Formatting/SpokenSymbols.swift
         group: Dictation
     dependencies:
       - package: NaviPad

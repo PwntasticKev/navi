@@ -32,6 +32,10 @@ public final class RecordingFeature {
 
     public var isRecording: Bool { state == .starting || state == .recording }
 
+    public var isBusy: Bool { state != .idle }
+
+    public static var isTrimming: Bool { TrimWindow.isOpen }
+
     public static var hasScreenAccess: Bool { CGPreflightScreenCaptureAccess() }
 
     public func showRecordBar(
@@ -50,6 +54,7 @@ public final class RecordingFeature {
         closeBar()
         bubble.hide()
         guard let bar = RecordBarController(region: region, options: options) else {
+            state = .idle
             onError?(RecordingError.noDisplay)
             return
         }

@@ -25,6 +25,9 @@ actor ParakeetModel {
     private var isBusy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private var finalsWaiting = 0
+    private static let loads = OSAllocatedUnfairLock(initialState: 0)
+
+    nonisolated static var isLoading: Bool { loads.withLock { $0 > 0 } }
 
     nonisolated static var isDownloaded: Bool {
         AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: version), version: version)
@@ -37,6 +40,8 @@ actor ParakeetModel {
         if let manager { return manager }
         if let loading { return try await loading.value }
         let task = Task { () throws -> AsrManager in
+            Self.loads.withLock { $0 += 1 }
+            defer { Self.loads.withLock { $0 -= 1 } }
             let models = try await AsrModels.downloadAndLoad(version: Self.version)
             let manager = AsrManager(config: .default)
             try await manager.loadModels(models)
@@ -56,18 +61,20 @@ actor ParakeetModel {
         }
     }
 
-    func transcribe(_ samples: [Float]) async throws -> String {
-        try await transcribeWithTimes(samples).text
+    func transcribe(_ samples: [Float], record: (@Sendable (TraceRecognition) -> Void)? = nil) async throws -> String {
+        try await transcribeWithTimes(samples, record: record).text
     }
 
-    func transcribeWithTimes(_ samples: [Float]) async throws -> (text: String, tokens: [Sentences.Token]) {
+    func transcribeWithTimes(
+        _ samples: [Float], record: (@Sendable (TraceRecognition) -> Void)? = nil
+    ) async throws -> (text: String, tokens: [Sentences.Token]) {
         finalsWaiting += 1
         defer { finalsWaiting -= 1 }
         let manager = try await prepare()
         await takeTurn()
         defer { endTurn() }
         try Task.checkCancellation()
-        return try await run(Self.padded(samples), on: manager)
+        return try await run(Self.padded(samples), on: manager, record: record)
     }
 
     static func padded(_ samples: [Float]) -> [Float] {
@@ -83,7 +90,10 @@ actor ParakeetModel {
         return try? await run(samples, on: manager, boosts: false).text
     }
 
-    private func run(_ samples: [Float], on manager: AsrManager, boosts: Bool = true) async throws -> (text: String, tokens: [Sentences.Token]) {
+    private func run(
+        _ samples: [Float], on manager: AsrManager, boosts: Bool = true,
+        record: (@Sendable (TraceRecognition) -> Void)? = nil
+    ) async throws -> (text: String, tokens: [Sentences.Token]) {
         let layers = await manager.decoderLayerCount
         var state = TdtDecoderState.make(decoderLayers: layers)
         let result = try await manager.transcribe(samples, decoderState: &state)
@@ -91,8 +101,12 @@ actor ParakeetModel {
         let tokens = timings.map {
             Sentences.Token(text: $0.token, start: $0.startTime, end: $0.endTime)
         }
-        let text = boosts ? await boosted(result.text, timings: timings, samples: samples) : result.text
-        return (text.trimmingCharacters(in: .whitespacesAndNewlines), tokens)
+        let boost = boosts
+            ? await boosted(result.text, timings: timings, samples: samples)
+            : (text: result.text, terms: nil, status: .skipped)
+        let text = boost.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        record?(.init(raw: result.text, text: text, tokens: tokens, terms: boost.terms, result: boost.status))
+        return (text, tokens)
     }
 
     private var boostTerms: [BoostTerm] = []
@@ -123,7 +137,11 @@ actor ParakeetModel {
 
     private func ctcModels() async throws -> CtcModels {
         if let ctcLoading { return try await ctcLoading.value }
-        let task = Task { try await CtcModels.downloadAndLoad(variant: .ctc110m) }
+        let task = Task {
+            Self.loads.withLock { $0 += 1 }
+            defer { Self.loads.withLock { $0 -= 1 } }
+            return try await CtcModels.downloadAndLoad(variant: .ctc110m)
+        }
         ctcLoading = task
         do {
             return try await task.value
@@ -133,8 +151,10 @@ actor ParakeetModel {
         }
     }
 
-    private func boosted(_ text: String, timings: [TokenTiming], samples: [Float]) async -> String {
-        guard let booster, !timings.isEmpty else { return text }
+    private func boosted(
+        _ text: String, timings: [TokenTiming], samples: [Float]
+    ) async -> (text: String, terms: [BoostTerm]?, status: DictationTrace.VocabularyResult) {
+        guard let booster, !timings.isEmpty else { return (text, booster?.terms, .skipped) }
         let start = ContinuousClock.now
         do {
             let result = try await booster.boost(text, timings: timings, samples: samples)
@@ -145,10 +165,13 @@ actor ParakeetModel {
                     "Vocabulary in \((ContinuousClock.now - start).milliseconds) ms: \(result.applied.count) swapped (\(applied, privacy: .private)), \(result.rejected.count) kept as heard (\(rejected, privacy: .private))"
                 )
             }
-            return result.text
+            let status: DictationTrace.VocabularyResult
+            if result.skipped { status = .skipped }
+            else { status = result.applied.isEmpty ? .unchanged : .applied }
+            return (result.text, booster.terms, status)
         } catch {
             Self.logger.error("Vocabulary failed: \(error.localizedDescription, privacy: .public)")
-            return text
+            return (text, booster.terms, .error)
         }
     }
 
@@ -184,15 +207,20 @@ private final class BufferStore: @unchecked Sendable {
 }
 
 struct ParakeetEngine: SpeechEngine {
-    func transcribe(audio: AsyncStream<AudioChunk>, onPartial: PartialHandler?) async throws -> String {
+    func transcribe(audio: AsyncStream<AudioChunk>, onPartial: PartialHandler?, observeAudio: AudioObserver?) async throws -> String {
         let store = BufferStore()
+        let reel = SampleReel()
         let preview = onPartial.map { onPartial in
-            Task.detached(priority: .userInitiated) { await Self.runPreviews(of: { store.all }, onPartial: onPartial) }
+            Task.detached(priority: .userInitiated) { await Self.runPreviews(of: { store.all }, reel: reel, onPartial: onPartial) }
         }
-        for await chunk in audio { store.append(chunk.buffer) }
+        for await chunk in audio {
+            observeAudio?.append(chunk)
+            store.append(chunk.buffer)
+        }
+        observeAudio?.finish()
         preview?.cancel()
         try Task.checkCancellation()
-        let samples = try Self.samples(of: store.all)
+        let samples = try reel.samples(of: store.all)
         guard samples.count > 1600 else { return "" }
         return Self.repairingSeams(try await ParakeetModel.shared.transcribe(samples), samples: samples.count)
     }
@@ -201,8 +229,9 @@ struct ParakeetEngine: SpeechEngine {
         samples > ASRConstants.maxModelSamples ? SeamRepair.collapsingRepeats(text) : text
     }
 
-    static func runPreviews(of buffers: @Sendable () -> [AVAudioPCMBuffer], onPartial: PartialHandler) async {
-        let converter = AudioConverter()
+    static func runPreviews(
+        of buffers: @Sendable () -> [AVAudioPCMBuffer], reel: SampleReel, onPartial: PartialHandler
+    ) async {
         var lastCount = 0
         var previous = ""
         var next = ContinuousClock.now
@@ -213,11 +242,10 @@ struct ParakeetEngine: SpeechEngine {
             let buffers = buffers()
             guard buffers.count != lastCount, !buffers.isEmpty else { continue }
             lastCount = buffers.count
-            let (start, clipped) = LiveText.tailStart(
-                durations: buffers.map { Double($0.frameLength) / $0.format.sampleRate },
-                window: LiveText.previewWindow
-            )
-            guard let samples = try? samples(of: Array(buffers[start...]), converter: converter),
+            let durations = buffers.map { Double($0.frameLength) / $0.format.sampleRate }
+            let (start, clipped) = LiveText.tailStart(durations: durations, window: LiveText.previewWindow)
+            let shownSamples = Int(durations[start...].reduce(0, +) * Double(SampleReel.outputRate))
+            guard let samples = (try? reel.samples(of: buffers)).map({ Array($0.suffix(shownSamples)) }),
                   Double(samples.count) >= LiveText.minimumAudio * 16000,
                   let text = await ParakeetModel.shared.preview(samples),
                   !Task.isCancelled

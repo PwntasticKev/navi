@@ -73,7 +73,12 @@ Desktop Icons). Not checked yet: the `⌥⇧⌘N` menu and a second display.
     scores cannot decide this: in the bench, wrong swaps of real words score up
     to +3.3, right swaps of non-words down to -2.8.
   - An added word may replace real words, but only when its score is at least 1.5 higher.
-  - No swap reaches across a comma or the end of a sentence.
+  - Said the same as everyday words, so refused: a contraction ("she'll" to an added
+    Shell), joins made only of small words ("on it" to Onit; for a learned word, any
+    small word stops the join), and a joined spelling that is itself a plain dictionary
+    word ("log in" to an added Login).
+  - A swap never takes in a neighbor ("my Cloudflare", "non-Cloudflare"), and a plural stays a plural.
+  - No swap reaches across a comma, a dash, a closing quote, or the end of a sentence.
   - When the text has nothing close to a list word, the CTC model does not run.
   Words come from two places: Settings, Vocabulary (type a word, Return), and
   "Learn Words from Clipboard" (on by default), which reads the text items in
@@ -82,12 +87,17 @@ Desktop Icons). Not checked yet: the `⌥⇧⌘N` menu and a second display.
   Wednesday): names mid-sentence, inner capitals (PyTorch, macOS), and acronyms
   of 4 to 6 letters. Never learned: words with digits (access keys, license
   codes), longer words in capitals, one-letter typos of real words, code, links,
-  paths, and camelCase identifiers. When these rules change, raise
+  paths, camelCase identifiers (also `onClick`, `isReady`), hyphenated real words
+  (Twenty-Five), and a word written more often in lower case (webhooks). A bullet or a
+  number does not hide the start of a sentence. When these rules change, raise
   `WordLearner.rulesVersion`: the next launch checks the saved learned words
   once and drops the ones that no longer pass. Parakeet gets at most 64
   terms (Hex's cap): added words first, then the most seen learned words.
   Up to 200 learned words are kept; a learned word that leaves the history
-  stays. Removing a learned word means it is never learned again. The list
+  stays. Removing a learned word (or an added one that is also in the history) means it
+  is never learned again. The Windows app has the same list, learning rules, and guards
+  (`windows/Navi.Core`: `Vocabulary`, `WordLearner`, `VocabularyCorrector`); change both, and
+  `shared-fixtures/dictation/vocabulary.json`, which both test suites read. The list
   is `vocabulary.json` beside `history.json`, so updates keep it and Clear
   History does not touch it. The bench takes `--vocabulary a,b,c` (added),
   `--learned a,b,c`, and `--voices ",Daniel,Karen"`; its `confusable` cases
@@ -100,18 +110,36 @@ Desktop Icons). Not checked yet: the `⌥⇧⌘N` menu and a second display.
   It runs on the whole dictation after the per-sentence cleanup, in this order:
   spoken symbols and domains ("notes dot txt", "at sign", "name at example
   dot com" once "email" or "address" was said), numbers, lists, spoken
-  punctuation. Three Settings switches, all on by default:
-  "Write Numbers as Digits" (`SpokenNumbers`: 10 and up, decimals, percents,
-  money, times with am/pm, years; one to nine stay words, as in normal
-  writing ("two options", "three customers"), unless a unit or measure
-  follows ("5 minutes", "1 mile", "3 GB"), Navi's change from Hex, which
-  writes "2 options";
-  vocabulary words stay as said), "Format Spoken Lists" (`SpokenLists`:
+  punctuation, sentence polish, "the following" lists. Three Settings switches, all on by default:
+  "Write Numbers as Digits" (`SpokenNumbers`: digits are the default:
+  "2 options", "step 4", "between 5 and 7", money, percents, dates,
+  "at 3:30", phone numbers, codes, "24/7". Words are the exception: "one"
+  unless a label, unit, range, or sum shows it is a number ("one of them", "one
+  idea", but "step 1", "1 or 2"), or the same sentence counts other things too
+  ("1 apple and 2 pears", "1 email to Sam and 2 emails to Alex"), "those two", "a day or two", idioms ("cloud
+  nine"), fractions, names ("Five Guys"), "a hundred percent", and anything with
+  two readings ("four ninety nine"). Two numbers in a row keep the first as a
+  word ("two 16 inch monitors"). Vocabulary words stay as said. The Windows app
+  has the same rules in `windows/Navi.Core/SpokenNumbers.cs`; change both, and
+  `shared-fixtures/dictation/numbers.json`, which both test suites read), "Format Spoken Lists" (`SpokenLists`:
   "first … second …", "number one …", "one, … two, …" become `1.` lines,
   "bullet …" said twice or more becomes `- ` lines, the text before gets a
   colon, "new line" and "new paragraph" break lines), and "Spoken Punctuation"
   (`SpokenPunctuation`: comma, period, question mark, quotes, parentheses, with
   guards for prose like "a period of time"). The bench takes `--no-format`.
+  A list ends at the end of its last item's sentence, at "new line", or at "end
+  list". "Next/new/first/last bullet" and "bullet one" also start items; "step one is
+  done" does not. A greeting before a break keeps or gets its comma ("Dear team,").
+  `SentencePolish` (with Spoken Punctuation) adds only marks it is sure of: a comma
+  after openers ("However, the build"), after "Hey Sam", and in a series of words from
+  the small lists in `Series` ("eggs, milk, and bread"); a question mark on clear
+  questions; capitals; and one mark where Parakeet doubled it. `FollowingList` (with
+  Format Spoken Lists) turns "the following things: a, b, and c" into bullets, and
+  "the following steps" into numbers. No rule may drop or change a spoken word that is
+  not a command; when unsure, the text stays. The live words stay plain words on one
+  line, never a list, so the pill does not jump between layouts.
+  The same rules are in C# (`windows/Navi.Core`), and both test suites read
+  `shared-fixtures/dictation/formatting.json`: change both sides and add a case there.
 - `Packages/NaviDictation`: hold fn to talk, double-tap fn to lock ("Tap fn
   to Start and Stop" in Settings, off by default: one tap locks, the next press
   types), a 240 pt pill with an audio-reactive dot glow and live text (the
@@ -202,7 +230,26 @@ Desktop Icons). Not checked yet: the `⌥⇧⌘N` menu and a second display.
   shortcut, or a pick from the list; it pauses Navi's hot keys and the Talk
   Key while it is open. A shortcut can not clash with Navi's other shortcuts
   or the History shortcut.
-- `Packages/NaviRecording`: record bar, `SCStream` → MP4 (H.264/AAC), mic and
+- Recording quality (`Packages/NaviRecording`, numbers in `docs/performance.md`):
+  - `VideoEncoder` drives VideoToolbox directly and `RecordingSink` writes its frames as they are.
+    There is no second pass, so a stop closes the file in about 20 ms.
+  - H.264 up to 4096 × 2304 pixels (at most 4096 on a side), because it plays everywhere and beat hardware
+    HEVC on screen content. Larger captures use HEVC at full size (`VideoSize`, up to 8192).
+  - Each frame gets its own quantizer (`BaseFrameQP`, which needs the low-latency encoder):
+    `QualityGovernor` uses 21 while things move (19 at 60 fps) and 18 for key frames and for one
+    extra frame 0.1 s after the screen goes still. It gets coarser only when a recording
+    would pass 85% of the old bit rate (`RecordingMath.videoBitRate`), as with full-screen video.
+    A Mac without `BaseFrameQP` uses that bit rate as an average.
+  - No frame reordering (it made screen recordings 23 to 43% larger). A key frame every 10 s. A longer
+    gap saves more on still screens but makes seeking slower.
+  - `ChromaConverter` (Metal) makes the 4:2:0 picture. It corrects brightness and color against what
+    a player will show, so small colored text stays sharper than with the system conversion.
+    It also finds frames that did not change (window recordings send them) and skips them.
+  - Recordings are sRGB and tagged as such (BT.709 primaries and matrix, sRGB transfer). Untagged
+    display colors made pure red play back as (236, 58, 40). Colors outside sRGB are clipped.
+  - The last frame is held until the stop, so a still ending is not cut.
+  - After a change here, run `Bench/quality.sh`. No clip may score below `Bench/results`.
+- `Packages/NaviRecording`: record bar, `SCStream` → MP4 (H.264 or HEVC, AAC), mic and
   computer audio (mixed to one track), camera bubble, click and key overlays,
   hide icons (starts from the Hide Desktop Icons setting), mute notifications,
   red stop item in the menu bar, a dashed red frame just outside a recorded
@@ -212,6 +259,13 @@ Desktop Icons). Not checked yet: the `⌥⇧⌘N` menu and a second display.
 
 Not built: swipe to close a card, the Screen Studio-style
 video editor.
+
+- **Dictation traces** are off by default on macOS. When enabled, Navi keeps
+  a rolling local record of audio and transcript stages, including vocabulary
+  and source app identity. Flag a case from the Navi menu or History. Navi Dev
+  has its own trace folder. [Trace and audit contract](docs/dictation-eval.md).
+  To turn your own traces into suggested fixes, use the `review-dictations` skill
+  (`.claude/skills/`, linked from `.agents/skills/`). Nothing dictated ever goes in this repo.
 
 ## Decisions
 
@@ -230,8 +284,8 @@ video editor.
   (`navi-ios://start`, responder-chain `openURL`); the user swipes back. The
   app reuses the Mac's speech and cleanup files (`TextCleanup`, `TextCleaner`,
   `Sentences`, `SpeechEngine`, `ParakeetEngine`, and what they use: `Vocabulary`, `VocabularyBooster`,
-  `VocabularyJudge`, `SystemDictionary`, `WordLearner`, `SeamRepair`, `LiveText`,
-  `DurationMilliseconds`) straight from
+  `VocabularyJudge`, `SystemDictionary`, `WordLearner`, `SeamRepair`, `SampleReel`, `LiveText`,
+  `DurationMilliseconds`, and `Formatting/`) straight from
   `Packages/NaviDictation`, so keep those free of AppKit (or behind `#if canImport(AppKit)`). A new file those use
   must be added to `iOS/project.yml` too, or the iPhone build breaks.
 - **One Swift package per feature** under `Packages/`. Features talk only
@@ -248,11 +302,14 @@ video editor.
   copy that bumps an old item counts too). It sends the last 7 days 10 s after launch,
   then hourly while there are new counts, to the Cloudflare Worker in `telemetry/`
   (`Telemetry.endpoint`); the server keeps the larger count per day, so a resend is
-  safe. The first launch asks (`UsagePrompt`: Share or Don't Share, optional name);
-  Settings, About has "Share Usage" and the name. Turning it off deletes the install
-  on the server. Everyone can see everyone's usage: ⌥ in the Navi menu turns
-  Settings… into Usage…, or right-click the Settings sidebar. The page reads
-  `GET /v1/usage` (no install IDs in it).
+  safe. The first launch asks (`UsagePrompt`: Share or Don't Share);
+  Settings, About has "Share Usage". Turning it off deletes the install on the server.
+  It measures features, not people: no name is asked for, sent, or stored, and
+  `GET /v1/usage` returns only 30-day totals across all installs. ⌥ in the Navi menu
+  turns Settings… into Usage…, or right-click the Settings sidebar, to see them. The
+  server's root page (`telemetry/src/page.js`, `GET /v1/stats`) is the public stats page:
+  totals, active people, daily charts, and high scores for everyone together. Do not add
+  names or per-install rows.
 - **Two kinds of UI:**
   - *Quick pickers* for fast actions, such as the Maccy-style clipboard menu at
     the mouse. Fast in, fast out.
@@ -476,9 +533,9 @@ video editor.
 - The Navi menu holds actions only: All-in-One, a Capture submenu (Area,
   Window, Fullscreen, Scrolling, Text, Self-Timer), Record Screen, Paste Last
   Dictation (while talk to type is on), Open History, Close All Cards (only
-  while a card is open), the pin items (only while a pin is open), Settings,
-  and Quit. Every on/off setting lives in the Settings window (`Settings…`,
-  `⌘,` in the menu; `App/Sources/SettingsWindow.swift` and `SettingsView.swift`).
+  while a card is open), the pin items (only while a pin is open), Restart to
+  Update (only while an update waits), Settings, and Quit. Every on/off setting
+  lives in the Settings window (`Settings…`, `⌘,` in the menu; `App/Sources/SettingsWindow.swift` and `SettingsView.swift`).
   It is a normal macOS window with a sidebar like System Settings: Capture
   (screenshot keys, after a shot, save folder, hide desktop icons), Talk to
   Type (the talk key; its options show only while talk to type is on),
@@ -527,6 +584,7 @@ Xnapper's backgrounds, and macshot's auto-redact.
 |---|---|
 | `project.yml` | XcodeGen spec. The `.xcodeproj` is generated and gitignored |
 | `App/Sources/NaviApp.swift` | Global hot keys, app wiring |
+| `App/Sources/AppUpdates.swift` | Sparkle, and when a waiting update may restart Navi |
 | `App/Sources/NaviMenu.swift` | Menu bar icon and the Navi menu (`⌥⇧⌘N` opens it at the mouse) |
 | `App/Sources/SettingsWindow.swift`, `SettingsView.swift`, `VocabularySettingsView.swift` | Settings window: sidebar pages for capture, talk to type, vocabulary, history, permissions, about |
 | `Packages/NaviCore` | `Inbox` (shared history store), `CaptureItem`, `HotKey` (Carbon global hotkeys), shared overlay pieces (`SelectionGeometry`, `SelectionFrame`, `BarStyle`, `HoverTip`, `BackgroundCursor`) |
@@ -534,14 +592,16 @@ Xnapper's backgrounds, and macshot's auto-redact.
 | `Packages/NaviRecording` | Screen recording engine, record bar, camera bubble, overlays, GIF, trim |
 | `Packages/NaviDictation` | Talk to type: Talk Key (fn by default), speech, cleanup, pill, paste |
 | `Packages/NaviCapture` | Selection overlay and all-in-one bar, ScreenCaptureKit capture, corner cards, `Annotate/`, `Extras/` (pin, OCR, toast), `Scroll/`, `Background/` |
-| `windows/` | The Windows app: `Navi.slnx`, `Navi.Core`, `App`, `tests/` |
+| `windows/` | The Windows app: `Navi.slnx`, `Navi.Core`, `App`, `tests/`, `bench/` |
 | `shared-fixtures/` | Files both apps' tests read, such as history files each app wrote |
 | `docs/windows-plan.html` | Windows prototype, feature map, keys, plan, decisions |
 | `docs/capture-plan.html` | Prototype, feature map, and plan |
 | `docs/upstream-hex.md` | Hex as the upstream for talk to type: feature map, sync steps |
 | `Packages/NaviDictation/Bench` | Dictation benchmark cases and saved results |
+| `tools/dictation-audit/` | Standalone Python 3 trace validator and auditor. Validation is local by default |
 | `Packages/NaviPad` | iPhone keyboard and app link: pad state, App Group store, Darwin signals, cleanup diff |
 | `iOS/project.yml` | XcodeGen spec for the iPhone app (`NaviPhone`) and the keyboard (`NaviKeyboard`) |
+| `Packages/NaviRecording/Bench` | Recording quality benchmark: `quality.sh`, `quality-score.py`, saved results |
 | `docs/performance.md` | Speed goal and numbers for every area; capture, recording, and history benchmarks |
 | `Packages/NaviClipboard/Bench` | Saved `history-bench` results |
 | `telemetry/` | Usage sharing server: Cloudflare Worker and D1 schema (`docs/telemetry.md`) |
@@ -551,7 +611,8 @@ plus `files/`). Items sort by pinned, then by `lastUsedAt`. The newest 200
 unpinned items stay, and separately the newest 200 unpinned dictations
 (`dictationLimit`), so dictation does not push out clips and captures. Saves run on a background queue (`HistoryWriter`); call
 `Inbox.flush()` before the process exits (`applicationWillTerminate` does).
-Search ignores case, accents and character width (`SearchCache`).
+Search ignores case, accents and character width (`SearchCache`; `TextFolder` is a fast
+`String.folding` that must give the same bytes, checked by `TextFolderTests`).
 New fields on `CaptureItem` must decode from old history
 files (use `decodeIfPresent` in `init(from:)`).
 
@@ -566,7 +627,8 @@ cd Packages/NaviCapture && swift test   # capture, markup, stitch, background te
 NAVI_SNAPSHOTS=/tmp/navi-snaps swift test --filter EditorSnapshot  # in NaviCapture: draws the markup editor to PNGs (760/1000/1400 wide, dark and light) and edit after capture (1440 × 900; NAVI_BACKDROP=<png> for a real screen behind it) to check their look
 NAVI_TOOLTIP_FRAMES=/tmp/navi-tips swift test --filter TooltipDemo  # in NaviCapture: records the toolbar tooltips as 30 fps PNG frames, for a video
 NAVI_TEXT_FRAMES=/tmp/navi-text swift test --filter TextDemo  # in NaviCapture: records the text tool (type, wrap, size, color, side and corner handles) as 30 fps PNG frames
-cd Packages/NaviRecording && swift test # recording math, GIF, audio mixdown
+cd Packages/NaviRecording && swift test # recording math, encoder, color, GIF, audio mixdown
+Packages/NaviRecording/Bench/quality.sh [clips...]  # recording size and quality against lossless clips (needs ffmpeg with libvmaf, and uv)
 cd Packages/NaviDictation && swift test # cleanup rules, fn gestures, Talk Key, fn setting, scoring
 cd Packages/NaviDictation && swift run dictation-bench [--audio [--speech apple,parakeet]] [--category long] [--failures] [--save]
 NAVI_LIVE_OUT=/tmp/live.json swift test --filter LivePreviewReplay  # in NaviDictation: plays spoken audio in real time through LiveDictation and checks the live words
@@ -583,6 +645,8 @@ MODE=dry-run VERSION=9.9.9 BUILD=1 NOTES=x SKIP_TESTS=1 scripts/ci-release.sh  #
 cd telemetry && npm test                # usage server tests (Node 24, node:sqlite stands in for D1)
 cd telemetry && npx wrangler deploy     # deploy the usage server (Cloudflare login needed)
 cd windows && dotnet test Navi.slnx     # Windows build: Core tests, run on this Mac (.NET 10 SDK in ~/.dotnet)
+windows/scripts/history-bench.ps1 [-Baseline origin/main] [-Sizes 200]  # on Windows: history store benchmark, old code against new (docs/performance.md)
+cd windows && dotnet run -c Release --project bench/History.Bench -- [--sizes 200,1000,5000] [--snapshots <folder>]  # on Windows: Win+V search, picker, and thumbnail times on synthetic history, on a hidden desktop
 cd windows && dotnet build App/App.csproj  # builds the WPF app on the Mac; it runs only on Windows
 windows/scripts/dev.ps1 [fresh|stop]    # on Windows: build and run Navi Dev
 scripts/dev.sh          # build and run Navi Dev in place of Navi (fresh: wipe it first; stop: back to Navi)
@@ -628,9 +692,34 @@ Pull requests: `.github/workflows/ci.yml` runs on each PR and push to `main`:
 every package's tests, an unsigned Debug build, a release dry run, and the
 release script tests (`scripts/tests/run.sh`: release plan, notes HTML, and the
 signature checker against Sparkle's `sign_update`; `shellcheck`). `Check` sums
-them up and is the one status to require. `CONTRIBUTING.md` and
+them up and is the one status to require. On a PR that touches only `windows/`,
+`telemetry/`, `docs/`, or the root Markdown files, the Mac job is skipped and
+`Check` still passes; `scripts/ci-needs-mac.sh` holds the list, and any path not on it runs
+the Mac job. All Mac checks share one job, so a run waits for one Mac, and each check runs
+even when an earlier one failed. Pushes to `main` always run everything. `CONTRIBUTING.md` and
 `.github/pull_request_template.md` say what a PR needs (one problem, Problem /
 Change / Verification, screenshots for UI).
+
+### Merge when green
+
+Agents work on a branch, open a PR, and squash-merge it themselves once `Check` and
+`PR title` pass on its newest commit. Never push to `main`. A merge does not publish by
+itself, but the next nightly release sends it to everyone, so merge only what is ready.
+
+- Ask Donovan before you merge a change to:
+  - `.github/`, the release, signing, and update scripts and keys, or entitlements;
+  - what decides if a check passes: `scripts/ci-*.sh`, `scripts/comments.swift`,
+    `scripts/pr-title-check.sh`, `scripts/tests/`, lint and SDK settings;
+  - sign-in or access, the usage server's database (`telemetry/schema.sql`), or how saved
+    history is stored or deleted;
+  - this section.
+- UI changes still need Donovan's check first (see Rules). New features and changed defaults
+  still need a yes first (`CONTRIBUTING.md`).
+- Never delete, skip, or loosen a test or a check to get green, and never merge past a red or
+  missing check, even when GitHub lets you.
+- "The job was not acquired by Runner" means GitHub had no Mac free and the job never ran. Rerun
+  the failed jobs (`gh run rerun <run-id> --failed`). It is not a pass.
+- If `main` goes red after your merge, find the cause and open a fix PR.
 
 ### Commits and PR titles
 
@@ -656,8 +745,28 @@ body becomes the commit body.
 
 Share
 `https://github.com/donovanhiland/navi/releases/latest/download/Navi.zip`.
-Navi checks `…/releases/latest/download/appcast.xml` daily and from Check Now in
-Settings, About. Debug builds never update themselves; their Check Now opens the releases page, like Windows dev builds.
+Navi checks `…/releases/latest/download/appcast.xml` daily and from Settings, About,
+"Check Now". Debug builds never update themselves; their Check Now opens the releases page,
+like Windows dev builds.
+
+**Installing a waiting update** (`App/Sources/AppUpdates.swift`; the rules are
+`NaviCore`'s `UpdateRestart`). Sparkle installs a silent update only when the app quits,
+so Navi takes over the install (`willInstallUpdateOnQuit` returns true):
+- When Navi is idle, it restarts by itself: automatic updates are on, no key or mouse for
+  5 minutes, and nothing is busy, on two checks in a row a minute apart with no sleep
+  between them. Unknown counts as busy.
+- Busy (`AppDelegate.updateHolds`): recording, dictation, an open editor, trim, or trace
+  note, a capture, a save, a question or a missing permission Navi asks for at launch, any
+  open Navi window, a card, a pin, or a speech model loading. A new feature that can lose
+  work or show something must be added there.
+- "Restart to Update" shows in the menu, and in About in place of Check Now (Sparkle
+  checks nothing while an update waits). It ignores idle time, cards, pins, and windows,
+  but is dimmed with the reason while work would be lost (`UpdateHold.losesWork`).
+- Sparkle's installer sends the quit, so `applicationWillTerminate` runs as usual.
+  `applicationShouldTerminate` checks once more and refuses that quit if Navi became busy.
+  That holds for an install from Sparkle's own window too. It never refuses the user's own Quit,
+  a log out, or a shutdown. After a refused quit Sparkle still means to reopen Navi, so the next
+  Quit installs the update and opens Navi once more. Sparkle has no public call to change that.
 
 The app icon is drawn by `scripts/make-icon.swift` into
 `App/Assets.xcassets/AppIcon.appiconset`. The iPhone icon is the same drawing,
@@ -754,15 +863,52 @@ on a Windows 11 PC with 4K and portrait 150% displays:
 - **History (W1):** `ClipboardWatcher` keeps text and images (skips Navi's own
   `Navi.Own` copies and password manager items). `Win+V` opens `HistoryPicker` at the
   mouse with the Maccy keys, scope chips, and a preview; Enter pastes into the window
-  that was in front.
+  that was in front. `Inbox` changes its list on the UI thread and hands a snapshot to
+  `HistoryWriter`, like the Mac: `history.json`, new image files, hashes, and deletes run
+  in the background, in order, and a newer snapshot replaces one that has not started.
+  `Inbox.Flush()` waits for all of it; `NaviApp` calls it on quit, session end, and
+  process exit, so any new exit path must too. `FilePath` waits for that file's write. A
+  new item's hash is empty until the writer fills it in. An image that cannot be written
+  leaves the list after `AddFile` has returned.
+  The picker is one window, built when Navi is idle, kept filled off screen, and moved to the
+  mouse on `Win+V`. It binds the rows in view first (`HistoryRow`, reused) and the rest in
+  small batches; only the rows that changed are redrawn. While open it also checks every
+  100 ms which window is in front, because Windows does not always say when focus leaves.
+  `HistorySearch` ignores case and
+  accents, and character width and curly quotes too: plain ASCII text is searched as it is,
+  other text through a folded copy that lives as long as the text (`SearchFold`). When a
+  character or the Windows language is outside what `SearchFold` covers (Japanese, Korean,
+  Turkish, Nordic, and a few more), the slower culture comparison decides, so nothing it
+  finds is missed; `HistorySearchTests` checks that. `HistoryThumbnails` keeps at most
+  48 MB of thumbnails in memory and a small copy of each large picture in
+  `<id>.preview.png`, valid only while its file time equals the picture's. A copied bitmap
+  is encoded off the UI thread; `Win+V` waits for it (`ClipboardWatcher.Settle`).
 - **Talk to type (W5):** hold Right Alt (Right Ctrl in Settings) through the keyboard
   hook; the mic is read with WASAPI (`AudioCapture`), Parakeet TDT 0.6B v3 int8 runs
   on the CPU through sherpa-onnx (`SpeechModel`, `Transcriber`; the model downloads
   once, 650 MB, to `%LOCALAPPDATA%\Navi\Models` on the first key press, and leaves
-  memory after 15 idle minutes), `DictationText` cleans the text, and `Dictation`
-  pastes it and puts the old clipboard back (`ClipboardSnapshot`). Tap to lock, Esc
+  memory after 15 idle minutes), `DictationText` cleans the text, `DictationFormatter`
+  formats it with the Mac's rules (Write Numbers as Digits, Format Spoken Lists, and Spoken Punctuation in
+  Settings; digits also show in the live words), and `Dictation` pastes it as plain text with Windows line breaks. In a
+  terminal window or a one-line text box (`PasteLines`) the lines are joined into one
+  ("Groceries: Eggs, Milk"), so a line break never runs a command or cuts the text;
+  the history keeps the lines. `Dictation` also puts the old clipboard back (`ClipboardSnapshot`). Tap to lock, Esc
   cancels, silence is skipped. Not built: live words, sentence passes while talking,
-  model cleanup, vocabulary, the AltGr check, and Paste Last Dictation.
+  model cleanup, a microphone kept ready, the AltGr check, and Paste Last Dictation.
+  Settings leaves out Better Cleanup and Keep Microphone Ready until they work.
+- **Vocabulary (W5):** the Mac's list, file format, Settings page, and learning rules
+  (`VocabularyStore`, `VocabularyPage`; `WordWatcher` reads the history 5 s after it
+  changes, off the UI thread, only while Talk to Type is on). `VocabularyCorrector` fixes the
+  text right after Parakeet and before cleanup and formatting, and the list goes to
+  `DictationFormatter` as `ProtectedTerms`, so "Level Three" keeps its word. It has no sound scores, so it is
+  stricter than the Mac: a dictionary word is never replaced, not even for an added word; a
+  non-word must sound the same (`SoundKey`), with one vowel off allowed from 7 letters and two
+  from 9; two list words that fit equally mean no swap; names the dictionary knows only get
+  their capital. The dictionary is the Windows spell checker (`WindowsWordList`, `ISpellChecker`:
+  offline, nothing to ship or download). Only words near a list word are looked up, so it adds
+  about 1 ms to 200 words, and it loads on the key press. With no dictionary for the user's languages, only
+  exact spellings are fixed. sherpa-onnx hotwords were tried and left out: they need beam search
+  and turned "the cloud flare" into Cloudflare.
 - **Recording (W6, part):** `Ctrl+Alt+Shift+5` picks an area, shows the record bar
   (Mic, Fullscreen, size, Record), and records H.264 MP4 at 30 fps with the cursor and
   AAC sound (computer audio and the mic, mixed) through Media Foundation
@@ -802,7 +948,7 @@ Settings. The app targets `net10.0-windows10.0.22621.0` for the WinRT OCR API.
   launch, then at most once an hour while something new was counted, only while Share
   Usage is on and the first-launch question (`UsagePrompt`) was answered; closing that
   question without an answer asks again next launch. Turning it off posts
-  `/v1/forget`. Settings, About has Share Usage and Name. A right-click on Settings… in
+  `/v1/forget`. Settings, About has Share Usage. A right-click on Settings… in
   the tray menu opens the Navi Usage window (`UsageWindow`, `GET /v1/usage`). The
   server address is `Telemetry.Endpoint`.
 - **Keys (D3):** Shortcut Style in Settings. Windows keys by default: `Win+Shift+S`

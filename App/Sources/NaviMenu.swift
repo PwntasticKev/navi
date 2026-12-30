@@ -40,6 +40,15 @@ final class NaviMenu: NSObject, NSMenuDelegate {
                 app.dictation.pasteLastDictation()
             })
         }
+        if app.dictation.savesTraces {
+            if let id = app.dictation.lastTraceToFlag {
+                menu.addItem(item("Flag Last Dictation") { [app] in app.flagDictation(id: id) })
+            } else {
+                let unavailable = NSMenuItem(title: "Flag Last Dictation", action: nil, keyEquivalent: "")
+                unavailable.isEnabled = false
+                menu.addItem(unavailable)
+            }
+        }
         menu.addItem(.separator())
         menu.addItem(shortcutItem("Open History", app.historyShortcut) { [app] in app.clipboard.togglePanel() })
         if capture.hasCards {
@@ -50,11 +59,23 @@ final class NaviMenu: NSObject, NSMenuDelegate {
             menu.addItem(item("Close Pinned Shots") { capture.closeAllPins() })
         }
         menu.addItem(.separator())
+        if app.updates.isWaiting { menu.addItem(restartToUpdateItem()) }
         menu.addItem(item("Settings…", key: ",", .command) { [app] in app.showSettings() })
         let usage = item("Usage…", key: ",", [.command, .option]) { [app] in app.showSettings(page: .usage) }
         usage.isAlternate = true
         menu.addItem(usage)
         menu.addItem(item("Quit Navi", key: "q", .command) { NSApp.terminate(nil) })
+    }
+
+    private func restartToUpdateItem() -> NSMenuItem {
+        let title = "Restart to Update"
+        guard let reason = app.updates.workHold?.reason else {
+            return item(title) { [app] in app.updates.restartToUpdate() }
+        }
+        let held = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        held.subtitle = reason
+        held.isEnabled = false
+        return held
     }
 
     private func captureSubmenu(ownsKeys: Bool) -> NSMenuItem {

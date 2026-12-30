@@ -47,6 +47,12 @@ final class SettingsModel {
     var talkToTypeOptions: [Toggle] = []
     var talkToTypeChoices: [Choice] = []
     var vocabulary: VocabularyStore?
+    var refreshTraceDirectory: @MainActor () -> Void = {}
+    var hasTraceDirectory: @MainActor () -> Bool = { false }
+    var isClearingTraces: @MainActor () -> Bool = { false }
+    var traceProblem: @MainActor () -> String? = { nil }
+    var revealTraces: @MainActor () -> Void = {}
+    var clearTraces: @MainActor () -> Void = {}
     var permissions: [Permission] = []
     var saveFolder: @MainActor () -> URL = { FileManager.default.homeDirectoryForCurrentUser }
     var followsSystemSaveFolder: @MainActor () -> Bool = { true }
@@ -58,9 +64,9 @@ final class SettingsModel {
     var changeHistoryShortcut: @MainActor () -> Void = {}
     var clearHistory: @MainActor () -> Void = {}
     var checkForUpdates: @MainActor () -> Void = {}
+    var isUpdateWaiting: @MainActor () -> Bool = { false }
+    var restartToUpdate: @MainActor () -> Void = {}
     var usageSharing: [Toggle] = []
-    var usageName: @MainActor () -> String = { "" }
-    var setUsageName: @MainActor (String) -> Void = { _ in }
     var fetchUsage: @MainActor () async throws -> UsageSummary = { throw URLError(.cancelled) }
     var showsUsage = false
     var page: SettingsPage = .capture
@@ -127,13 +133,6 @@ final class SettingsModel {
         return !followsSystemSaveFolder()
     }
 
-    var nameBinding: Binding<String> {
-        Binding(
-            get: { [self] in _ = revision; return usageName() },
-            set: { [self] value in setUsageName(value); refresh() }
-        )
-    }
-
     func revealUsage() {
         showsUsage = true
         page = .usage
@@ -188,7 +187,7 @@ struct SettingsView: View {
                     .tag(page)
             }
             .contextMenu {
-                Button("Show Everyone's Usage", action: model.revealUsage)
+                Button("Show Usage", action: model.revealUsage)
             }
             .frame(minWidth: SettingsMetrics.sidebarWidth)
             .navigationSplitViewColumnWidth(SettingsMetrics.sidebarWidth)
@@ -318,6 +317,7 @@ private struct CapturePage: View {
 
 private struct TalkToTypePage: View {
     let model: SettingsModel
+    @State private var confirmsTraceClear = false
 
     var body: some View {
         Form {
@@ -344,8 +344,31 @@ private struct TalkToTypePage: View {
                     SectionTitle("Options")
                 }
             }
+            if model.hasTraceDirectory() || model.isClearingTraces() || model.traceProblem() != nil {
+                Section {
+                    if model.hasTraceDirectory() {
+                        Button("Reveal in Finder", action: model.revealTraces)
+                        Button("Clear All Dictation Traces…", role: .destructive) { confirmsTraceClear = true }
+                            .disabled(model.isClearingTraces())
+                    }
+                    if model.isClearingTraces() {
+                        ProgressView("Clearing dictation traces…")
+                    }
+                    if let problem = model.traceProblem() {
+                        Text(problem).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    SectionTitle("Dictation Traces")
+                }
+            }
         }
         .formStyle(.grouped)
+        .onAppear(perform: model.refreshTraceDirectory)
+        .confirmationDialog("Clear all dictation traces?", isPresented: $confirmsTraceClear) {
+            Button("Clear All Dictation Traces", role: .destructive, action: model.clearTraces)
+        } message: {
+            Text("This permanently deletes saved dictation audio and traces, including flagged traces. History, promoted cases, and audit reports stay.")
+        }
         .animation(SettingsMetrics.stateAnimation, value: model.revision)
     }
 }
@@ -422,17 +445,25 @@ private struct PermissionsPage: View {
 private struct AboutPage: View {
     let model: SettingsModel
 
+    private var isUpdateWaiting: Bool {
+        _ = model.revision
+        return model.isUpdateWaiting()
+    }
+
     var body: some View {
         Form {
             Section {
                 LabeledContent("Version", value: Self.version)
                 LabeledContent("Updates") {
-                    Button("Check Now", action: model.checkForUpdates)
+                    if isUpdateWaiting {
+                        Button("Restart to Update", action: model.restartToUpdate)
+                    } else {
+                        Button("Check Now", action: model.checkForUpdates)
+                    }
                 }
             }
             Section {
                 ToggleRows(toggles: model.shown(model.usageSharing), model: model)
-                TextField("Name", text: model.nameBinding, prompt: Text("Optional"))
             } header: {
                 SectionTitle("Usage")
             }
@@ -479,11 +510,13 @@ private struct UsagePage: View {
                 }
             case let .loaded(summary):
                 Section {
-                    if summary.people.isEmpty {
-                        Text("No one has shared usage yet").foregroundStyle(.secondary)
+                    if summary.features.isEmpty {
+                        Text("No usage in the last 30 days").foregroundStyle(.secondary)
                     }
-                    ForEach(Array(summary.people.enumerated()), id: \.offset) { _, person in
-                        UsageRow(person: person)
+                    ForEach(summary.features) { feature in
+                        LabeledContent(feature.title) {
+                            Text(feature.count, format: .number).monospacedDigit()
+                        }
                     }
                 } header: {
                     HStack {
@@ -492,6 +525,8 @@ private struct UsagePage: View {
                         Button("Refresh") { Task { await refresh() } }
                             .controlSize(.small)
                     }
+                } footer: {
+                    Text("Totals for everyone over the last 30 days").foregroundStyle(.secondary)
                 }
             }
         }
@@ -505,23 +540,6 @@ private struct UsagePage: View {
             load = .loaded(try await model.fetchUsage())
         } catch {
             load = .failed
-        }
-    }
-}
-
-private struct UsageRow: View {
-    let person: UsageSummary.Person
-
-    var body: some View {
-        LabeledContent {
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(person.lastSeenText())
-                Text("\(person.activeDays) of 30 days").foregroundStyle(.secondary)
-            }
-            .font(.callout)
-        } label: {
-            Text(person.displayName)
-            Text("\(person.platformTitle) \(person.version) · \(person.topFeatures)")
         }
     }
 }

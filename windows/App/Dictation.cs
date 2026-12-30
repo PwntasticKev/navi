@@ -15,6 +15,7 @@ public sealed class Dictation : IDisposable
     private const int TailMs = 200;
 
     private readonly Inbox inbox;
+    private readonly VocabularyStore vocabulary;
     private readonly Func<IntPtr> clipboardOwner;
     private readonly Func<NaviSettings> settings;
     private readonly Action<bool> captureEscape;
@@ -33,9 +34,10 @@ public sealed class Dictation : IDisposable
     private Task? live;
     private int liveAt;
 
-    public Dictation(Inbox inbox, Func<IntPtr> clipboardOwner, Func<NaviSettings> settings, Action<bool> captureEscape)
+    public Dictation(Inbox inbox, VocabularyStore vocabulary, Func<IntPtr> clipboardOwner, Func<NaviSettings> settings, Action<bool> captureEscape)
     {
         this.inbox = inbox ?? throw new ArgumentNullException(nameof(inbox));
+        this.vocabulary = vocabulary ?? throw new ArgumentNullException(nameof(vocabulary));
         this.clipboardOwner = clipboardOwner ?? throw new ArgumentNullException(nameof(clipboardOwner));
         this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
         this.captureEscape = captureEscape ?? throw new ArgumentNullException(nameof(captureEscape));
@@ -171,6 +173,7 @@ public sealed class Dictation : IDisposable
         pill.ShowListening(Forms.Cursor.Position, settings().ShowWordsWhileTalking);
         pump.Start();
         Prepare();
+        if (vocabulary.Current.Terms.Count > 0) ThreadPool.QueueUserWorkItem(_ => vocabulary.Words.Warm());
     }
 
     private void Unload()
@@ -206,9 +209,15 @@ public sealed class Dictation : IDisposable
         live = Task.Run(() => model.Transcribe(chunk)).ContinueWith(task =>
         {
             if (mine != generation || !Listening || task.IsFaulted) return;
-            var words = DictationText.Clean(task.Result);
+            var words = LiveText(task.Result);
             if (words.Length > 0) pill?.SetWords(words);
         }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    private string LiveText(string raw)
+    {
+        var text = DictationText.Clean(raw);
+        return settings().WriteNumbersAsDigits ? SpokenNumbers.Digits(text, vocabulary.ProtectedTerms) : text;
     }
 
     private void StopMic()
@@ -250,7 +259,7 @@ public sealed class Dictation : IDisposable
         string raw;
         try
         {
-            raw = await Task.Run(() => transcriber.Transcribe(samples)).ConfigureAwait(true);
+            raw = await Task.Run(() => Spell(transcriber.Transcribe(samples))).ConfigureAwait(true);
         }
 #pragma warning disable CA1031
         catch (Exception error)
@@ -265,10 +274,19 @@ public sealed class Dictation : IDisposable
         idle.Start();
         pill?.Hide();
         if (mine != generation) return;
-        var text = DictationText.Clean(raw);
+        var options = settings();
+        var text = DictationFormatter.Format(DictationText.Clean(raw), new DictationFormatting { Numbers = options.WriteNumbersAsDigits, Lists = options.FormatSpokenLists, Punctuation = options.SpokenPunctuation, ProtectedTerms = vocabulary.ProtectedTerms });
         if (text.Length == 0) return;
         inbox.AddText(text, CaptureKind.Dictation, "Navi Dictation");
         await Type(text).ConfigureAwait(true);
+    }
+
+    private string Spell(string heard)
+    {
+        var started = Timing.Now;
+        var text = vocabulary.Correct(heard, out var swaps);
+        Timing.Log($"dictation → vocabulary, {swaps.Count} fixed", started);
+        return text;
     }
 
     [System.Diagnostics.Conditional("NAVI_DEV")]
@@ -301,7 +319,7 @@ public sealed class Dictation : IDisposable
     private async Task Type(string text)
     {
         var previous = ClipboardSnapshot.Take(clipboardOwner());
-        ClipboardShot.SetText(clipboardOwner(), text);
+        ClipboardShot.SetText(clipboardOwner(), PasteText.For(target, text));
         if (target != IntPtr.Zero) Native.BringToFront(target);
         await Task.Delay(40).ConfigureAwait(true);
         for (var i = 0; i < 50 && (Native.IsDown(Native.VkMenu) || Native.IsDown(Native.VkShift) || Native.IsDown(Native.VkLWin) || Native.IsDown(Native.VkRWin)); i++) await Task.Delay(20).ConfigureAwait(true);

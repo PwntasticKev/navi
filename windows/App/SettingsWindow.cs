@@ -17,18 +17,19 @@ public sealed class SettingsWindow : Window
 
     private readonly SettingsStore store;
     private readonly Inbox inbox;
+    private readonly VocabularyStore vocabulary;
     private readonly Action checkForUpdates;
+    private VocabularyPage? vocabularyPage;
     private readonly StackPanel sidebar = new() { Margin = new Thickness(8, 12, 8, 8) };
     private readonly StackPanel page = new() { Margin = new Thickness(24, 16, 24, 24) };
-    private readonly DispatcherTimer nameSave = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private SettingsPage current = SettingsPage.Capture;
-    private NaviTextBox? nameBox;
     private bool cleared;
 
-    public SettingsWindow(SettingsStore store, Inbox inbox, Action checkForUpdates)
+    public SettingsWindow(SettingsStore store, Inbox inbox, VocabularyStore vocabulary, Action checkForUpdates)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         this.inbox = inbox ?? throw new ArgumentNullException(nameof(inbox));
+        this.vocabulary = vocabulary ?? throw new ArgumentNullException(nameof(vocabulary));
         this.checkForUpdates = checkForUpdates ?? throw new ArgumentNullException(nameof(checkForUpdates));
         Title = "Navi Settings";
         Width = NaviTheme.SettingsWindowWidth;
@@ -47,10 +48,9 @@ public sealed class SettingsWindow : Window
         store.Changed += OnSettingsChanged;
         Closed += (_, _) =>
         {
-            SaveName();
             store.Changed -= OnSettingsChanged;
+            vocabularyPage?.Dispose();
         };
-        nameSave.Tick += (_, _) => SaveName();
         Render();
     }
 
@@ -76,11 +76,7 @@ public sealed class SettingsWindow : Window
         return grid;
     }
 
-    private void OnSettingsChanged(object? sender, NaviSettings settings) => Dispatcher.BeginInvoke(() =>
-    {
-        if (nameBox is { IsKeyboardFocusWithin: true }) return;
-        Render();
-    });
+    private void OnSettingsChanged(object? sender, NaviSettings settings) => Dispatcher.BeginInvoke(Render);
 
     private void OnKey(object sender, KeyEventArgs e)
     {
@@ -92,8 +88,6 @@ public sealed class SettingsWindow : Window
 
     private void Render()
     {
-        if (nameBox is not null) SaveName();
-        nameBox = null;
         RenderSidebar();
         page.Children.Clear();
         page.Children.Add(new TextBlock
@@ -107,6 +101,7 @@ public sealed class SettingsWindow : Window
         {
             case SettingsPage.Capture: CapturePage(); break;
             case SettingsPage.TalkToType: TalkToTypePage(); break;
+            case SettingsPage.Vocabulary: page.Children.Add(vocabularyPage ??= new VocabularyPage(vocabulary)); break;
             case SettingsPage.History: HistoryPage(); break;
             case SettingsPage.General: GeneralPage(); break;
             case SettingsPage.Permissions: PermissionsPage(); break;
@@ -167,6 +162,7 @@ public sealed class SettingsWindow : Window
         SettingsPage.Capture => "",
         SettingsPage.TalkToType => "",
         SettingsPage.History => "",
+        SettingsPage.Vocabulary => "\uE82D",
         SettingsPage.General => "",
         SettingsPage.Permissions => "",
         SettingsPage.About => "",
@@ -216,8 +212,10 @@ public sealed class SettingsWindow : Window
         Group("Options",
             Toggle("Tap Key to Start and Stop", "One tap locks; the next press types", s.TapToStartAndStop, x => x with { TapToStartAndStop = !x.TapToStartAndStop }),
             Toggle("Show Words While Talking", "Live words in the pill", s.ShowWordsWhileTalking, x => x with { ShowWordsWhileTalking = !x.ShowWordsWhileTalking }),
-            Toggle("Keep Microphone Ready", "Faster start; the microphone stays on", s.KeepMicrophoneReady, x => x with { KeepMicrophoneReady = !x.KeepMicrophoneReady }),
-            Toggle("Better Cleanup", "1 GB download", s.BetterCleanup, x => x with { BetterCleanup = !x.BetterCleanup }));
+            Toggle("Write Numbers as Digits", "Twenty five dollars becomes $25; one idea stays one", s.WriteNumbersAsDigits, x => x with { WriteNumbersAsDigits = !x.WriteNumbersAsDigits }),
+            Toggle("Format Spoken Lists", "First, second or bullet make list lines; new line breaks", s.FormatSpokenLists, x => x with { FormatSpokenLists = !x.FormatSpokenLists }),
+            Toggle("Spoken Punctuation", "Comma, period, question mark, and dot com become marks", s.SpokenPunctuation, x => x with { SpokenPunctuation = !x.SpokenPunctuation }),
+            Toggle("Learn Words from Clipboard", "Names and terms you copy get spelled right", s.LearnWordsFromClipboard, x => x with { LearnWordsFromClipboard = !x.LearnWordsFromClipboard }));
     }
 
     private void HistoryPage()
@@ -256,33 +254,8 @@ public sealed class SettingsWindow : Window
         Group(null,
             Row("Version", null, PanelRows.Shortcut(AppVersion()), onClick: null),
             Row("Updates", null, PanelRows.SmallButton("Check Now"), checkForUpdates));
-        var name = new NaviTextBox(s.UsageName, "Optional") { Width = 200, MaxLength = TelemetryLog.MaxNameLength };
-        name.TextChanged += (_, _) =>
-        {
-            nameSave.Stop();
-            nameSave.Start();
-        };
-        name.LostKeyboardFocus += (_, _) => SaveName();
-        name.KeyDown += (_, e) =>
-        {
-            if (e.Key != Key.Enter) return;
-            e.Handled = true;
-            SaveName();
-            Keyboard.ClearFocus();
-        };
-        nameBox = name;
         Group("Usage",
-            Toggle("Share Usage", UsageSharing.Detail, s.ShareUsage, x => x with { ShareUsage = !x.ShareUsage, AskedAboutUsage = true }),
-            Row("Name", "Shown with your usage. Leave it empty to show as Anonymous.", name, onClick: null));
-    }
-
-    private void SaveName()
-    {
-        nameSave.Stop();
-        if (nameBox is null) return;
-        var name = TelemetryLog.CleanName(nameBox.Text);
-        if (name == store.Current.UsageName) return;
-        store.Update(x => x with { UsageName = name });
+            Toggle("Share Usage", UsageSharing.Detail, s.ShareUsage, x => x with { ShareUsage = !x.ShareUsage, AskedAboutUsage = true }));
     }
 
     internal static string AppVersion()

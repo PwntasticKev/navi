@@ -37,6 +37,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func show(page: SettingsPage? = nil) {
         if let page { model.page = page }
+        if model.page == .talkToType { model.refreshTraceDirectory() }
         if page == .usage { model.showsUsage = true }
         model.color = colorToggles()
         model.colorChoices = colorChoices()
@@ -95,7 +96,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         model.talkToType = talkToTypeToggles()
         model.talkToTypeOptions = talkToTypeOptions()
         model.talkToTypeChoices = talkToTypeChoices()
-        model.vocabulary = app.dictation.vocabulary
+        let dictation = app.dictation
+        model.vocabulary = dictation.vocabulary
+        model.refreshTraceDirectory = { dictation.refreshTraceDirectory() }
+        model.hasTraceDirectory = { dictation.hasTraceDirectory }
+        model.traceProblem = { dictation.traceProblem }
+        model.isClearingTraces = { dictation.isClearingTraces }
+        model.revealTraces = { dictation.revealTraces() }
+        model.clearTraces = { dictation.clearTraces() }
         model.permissions = permissions()
         model.saveFolder = { settings.saveFolder }
         model.followsSystemSaveFolder = { settings.saveFolderOverride == nil }
@@ -109,24 +117,26 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         model.historyShortcut = { [app] in app.historyShortcut.display }
         model.changeHistoryShortcut = { [app] in app.changeHistoryShortcut() }
         model.clearHistory = { [app] in app.inbox.clearUnpinned() }
+        model.isUpdateWaiting = { [app] in app.updates.isWaiting }
+        model.restartToUpdate = { [app] in app.updates.restartToUpdate() }
         #if DEBUG
         model.checkForUpdates = {
             guard let releases = URL(string: "https://github.com/donovanhiland/navi/releases") else { return }
             NSWorkspace.shared.open(releases)
         }
         #else
-        model.checkForUpdates = { [app] in app.updater.checkForUpdates(nil) }
+        model.checkForUpdates = { [app, model] in
+            if app.updates.isWaiting { model.refresh() } else { app.updates.checkForUpdates() }
+        }
         #endif
         let telemetry = app.telemetry
         model.usageSharing = [
             .init(
                 id: "shareUsage", title: "Share Usage",
-                detail: "How often you use each feature, never what you capture, copy, or say. Everyone with Navi can see it.",
+                detail: "Counts how often each feature is used, with no name attached. Never what you capture, copy, or say.",
                 get: { telemetry.isSharing }, set: { telemetry.isSharing = $0 }
             ),
         ]
-        model.usageName = { telemetry.name }
-        model.setUsageName = { telemetry.name = $0 }
         model.fetchUsage = { try await telemetry.fetchUsage() }
     }
 
@@ -269,6 +279,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 detail: "Comma, period, question mark, and dot com become marks",
                 get: { dictation.writesSpokenPunctuation }, set: { dictation.writesSpokenPunctuation = $0 },
                 isShown: isOn
+            ),
+            .init(
+                id: "saveTraces", title: "Save Dictation Traces",
+                detail: "Keeps speech audio, transcript and cleanup steps, the front app’s name and identifier, and vocabulary including learned words in files on this Mac. Anyone with access to your account can read them.",
+                get: { dictation.savesTraces }, set: { dictation.savesTraces = $0 }, isShown: isOn
             ),
         ]
     }
